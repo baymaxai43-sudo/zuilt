@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Install, lint, typecheck, test, build, migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      # Throwaway Postgres for migrations and DB integration tests.
+      # The credentials below are CI-only and grant access to nothing real.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zuilt_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zuilt_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      APP_ENV: test
+      LOG_LEVEL: warn
+      NEXT_TELEMETRY_DISABLED: '1'
+      CI_DATABASE_URL: postgres://postgres:postgres@localhost:5432/zuilt_ci
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Secret scan
+        run: pnpm check:secrets
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Migrations (apply, then re-run to prove idempotency)
+        env:
+          DATABASE_URL: ${{ env.CI_DATABASE_URL }}
+          DATABASE_SSL: disable
+        run: |
+          pnpm db:migrate --ci-shim
+          pnpm db:migrate
+
+      - name: Tests (unit + DB integration)
+        env:
+          TEST_DATABASE_URL: ${{ env.CI_DATABASE_URL }}
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Smoke — worker boots and polls once
+        env:
+          DATABASE_URL: ${{ env.CI_DATABASE_URL }}
+          DATABASE_SSL: disable
+        run: node apps/worker/dist/main.js --once
+
+      - name: Smoke — web starts and /api/health reports ok
+        env:
+          DATABASE_URL: ${{ env.CI_DATABASE_URL }}
+          DATABASE_SSL: disable
+        run: |
+          pnpm --filter @zuilt/web start --port 3000 > web.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/health/live > /dev/null; then break; fi
+            sleep 1
+          done
+          body="$(curl -sS http://localhost:3000/api/health)"
+          echo "$body"
+          echo "$body" | grep -q '"status":"ok"' || { cat web.log; exit 1; }
