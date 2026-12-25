@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# env — never commit real values; .env.example is the only tracked env file
+.env
+.env.*
+!.env.example
+
+# supabase local state
+supabase/.branches/
+supabase/.temp/
+
+# logs / os / editors
+*.log
+.DS_Store
+coverage/
+.vscode/*
+!.vscode/extensions.json
+.idea/
