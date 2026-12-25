@@ -9,7 +9,6 @@ import type { Route } from 'next';
 export type SectionSlug =
   | 'agent'
   | 'campaigns'
-  | 'cv-library'
   | 'opportunities'
   | 'applications'
   | 'activity'
@@ -44,13 +43,6 @@ export const UPCOMING_SECTIONS: Record<SectionSlug, UpcomingSection> = {
     milestone: 'M5',
     summary:
       'Goal-driven campaigns (a job search, freelance hunt or scholarship drive) with their own context, targets and progress.',
-  },
-  'cv-library': {
-    slug: 'cv-library',
-    label: 'CV Library',
-    milestone: 'M4',
-    summary:
-      'Upload CVs, keep versions, and let ZUILT extract your professional identity from them and your portfolio.',
   },
   opportunities: {
     slug: 'opportunities',
@@ -102,7 +94,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Overview', href: '/app', available: true },
   section('agent'),
   section('campaigns'),
-  section('cv-library'),
+  // M4: CV Library (with the Professional Profile at /app/profile).
+  { label: 'CV Library', href: '/app/cv-library' as Route, available: true },
   section('opportunities'),
   section('applications'),
   section('activity'),
@@ -116,5 +109,7 @@ export function isActiveNavItem(item: NavItem, pathname: string): boolean {
   if (item.href === '/app') return pathname === '/app';
   // Inviting people is part of workspace settings.
   if (item.href === '/app/settings' && pathname === '/app/invite') return true;
+  // The professional profile lives with the CV library.
+  if (item.href === '/app/cv-library' && pathname === '/app/profile') return true;
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }

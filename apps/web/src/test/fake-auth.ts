@@ -60,6 +60,10 @@ export class FakeAuth {
         const user = [...this.users.values()].find((u) => u.id === userId);
         return user ? publicUser(user) : null;
       },
+      getAccessToken: async () => {
+        const sid = current();
+        return sid && this.sessions.has(sid) ? `fake-access-token-${sid}` : null;
+      },
       signUp: async ({ email, password }) => {
         const key = email.toLowerCase();
         if (this.users.has(key)) {

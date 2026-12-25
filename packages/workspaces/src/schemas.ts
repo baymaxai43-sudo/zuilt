@@ -41,7 +41,8 @@ export const acceptInvitationInput = z.union([
 ]);
 export type AcceptInvitationInput = z.infer<typeof acceptInvitationInput>;
 
-export const cvStepInput = z.object({ action: z.literal('skip') }).strict();
+/** M2: skip. M4: `uploaded` once a CV version has been uploaded and verified. */
+export const cvStepInput = z.object({ action: z.enum(['skip', 'uploaded']) }).strict();
 export type CvStepInput = z.infer<typeof cvStepInput>;
 
 export const uuidParam = z.uuid({ error: 'Invalid id' });

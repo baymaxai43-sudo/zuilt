@@ -31,6 +31,12 @@ export type EmailOtpType =
 export interface AuthGateway {
   /** The user of the current session, verified with the Auth server; null when signed out. */
   getUser(): Promise<SessionUser | null>;
+  /**
+   * The current session's access token, for calling Supabase services (Storage) AS
+   * the user so their RLS policies apply. Call only after getUser() verified the
+   * session; null when signed out. Never sent to the browser or logged.
+   */
+  getAccessToken(): Promise<string | null>;
   signUp(input: SignUpInput): Promise<SignUpResult>;
   signInWithPassword(input: { email: string; password: string }): Promise<SessionUser>;
   signOut(): Promise<void>;

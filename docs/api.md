@@ -71,7 +71,7 @@ Example (development, no database configured):
     "status": "degraded",
     "service": "zuilt-web",
     "version": "0.1.0",
-    "milestone": "M3",
+    "milestone": "M4",
     "environment": "development",
     "time": "2026-12-25T13:52:00.000Z",
     "uptimeSeconds": 6,
@@ -80,7 +80,8 @@ Example (development, no database configured):
       "database": false,
       "supabase": false,
       "supabaseServiceRole": false,
-      "ai": false
+      "ai": false,
+      "portfolioFetch": false
     }
   },
   "requestId": "req_..."
@@ -247,8 +248,147 @@ invitation_revoked`.
 
 ### `POST /api/onboarding/cv` — auth
 
-Body `{ "action": "skip" }` (the only action until CV upload ships in M4). Requires a workspace
-(`409 workspace_required`). `200 { onboarding: { cvStatus, completedAt }, needsOnboarding: false }`.
+Body `{ "action": "skip" }` or (M4) `{ "action": "uploaded" }`. `uploaded` is accepted only when the
+caller has at least one uploaded, verified CV version (else `409 cv_not_uploaded`). Requires a
+workspace (`409 workspace_required`). `200 { onboarding: { cvStatus, completedAt }, needsOnboarding:
+false }`.
+
+## Professional identity, CV library and portfolio (M4)
+
+All routes below are **auth + member** of `:workspaceId` (non-member, unknown or malformed id →
+`404`). Roles beyond "member" are noted. Writes follow the conventions above (same-origin, JSON ≤ 16
+KB, strict bodies). M4 adds `details.reason` values: `cv_not_found`, `cv_version_not_found`,
+`fact_not_found`, `portfolio_source_not_found`, `portfolio_project_not_found` (404);
+`upload_not_pending`, `upload_expired`, `upload_missing`, `version_not_ready`,
+`extraction_in_progress`, `fact_already_reviewed`, `portfolio_source_exists`,
+`portfolio_fetch_in_progress`, `portfolio_project_duplicate`, `limit_reached`, `cv_not_uploaded`
+(409); `invalid_fact`, `invalid_cv`, `invalid_upload`, `invalid_file` (+ `detail`:
+`file_type_mismatch` / `file_corrupt` / `file_empty` / `file_too_large`), `invalid_portfolio_url` (+
+`detail`, e.g. `ip_literal_not_allowed`, `port_not_allowed`, `host_not_allowed`,
+`scheme_not_allowed`) (400); `extraction_failed`, `portfolio_fetch_failed` (502, `detail` = stable
+cause such as `ai_timeout`, `model_output_invalid`, `blocked_by_robots`, `redirect_not_allowed`);
+`extraction_not_configured`, `portfolio_fetch_not_configured`, `storage_not_configured` (503 — the
+deployment lacks `GEMINI_API_KEY`, `FIRECRAWL_API_KEY` or Supabase; nothing is changed or guessed).
+
+**Types.** `Capabilities = { cvStorage, cvExtraction, portfolioFetch }` (booleans).
+`Fact = { id, category, value, label, source: "user"|"cv"|"portfolio", sourceLabel,
+sourceCvVersionId, sourcePortfolioSourceId, scope: "professional_identity"|"workspace",
+verificationStatus: "user_provided"|"ai_extracted_unverified"|"user_verified", confidence (AI only,
+0–1), evidence (verbatim quote, AI only), originalValue (value before a user correction), rejected,
+reviewedAt, createdAt, updatedAt }`. Categories and value shapes: `name {fullName}`, `headline
+{text}`, `summary {text}`, `contact {kind: email|phone|location|other, value}`, `link {kind:
+github|linkedin|portfolio|website|other, url}`, `skill {name, level?}`, `experience {title,
+organization, location?, startDate?, endDate?, current?, description?}`, `education {institution,
+qualification?, field?, startDate?, endDate?}`, `certification {name, issuer?, date?}`, `project
+{name, description?, url?, technologies?[]}`, `achievement {text}`, `language {name, proficiency?}`,
+`experience_level {level: student|entry|junior|mid|senior|lead|executive}`, `career_preference
+{text}`, `employment_preference {kind: employment_type|work_mode|location|salary|availability|other,
+value}` (unknown keys → `400`). `CvVersion = { id, cvId, versionNumber, originalFilename, mimeType,
+sizeBytes, uploadStatus: pending_upload|uploaded|rejected, uploadError, extractionStatus:
+not_started|text_extracted|text_failed|processing|succeeded|failed, extractionError,
+extractedTextChars, extractedFactCount, extractionModel, extractedAt, uploadedAt, createdAt, isCurrent
+}`. `Cv = { id, title, description, targetRoles[], createdBy, createdAt, updatedAt, currentVersion,
+versions[] (newest first), canDelete }`.
+
+### `GET /api/workspaces/:workspaceId/profile`
+
+`200 { profile: { workspaceId, identityId, facts: Fact[] (user-provided + user-verified),
+pending: Fact[] (AI suggestions awaiting review) }, portfolio: PortfolioSource[], capabilities,
+permissions: { canAuthorizeReuse } }`. Rejected suggestions are not returned.
+
+### `POST /api/workspaces/:workspaceId/profile/facts`
+
+Body `{ category, value }`. Stored as `user_provided`. `201 { fact }`. Limit 1000 facts per workspace.
+
+### `PATCH /api/workspaces/:workspaceId/profile/facts/:factId` · `DELETE …`
+
+PATCH body `{ value }` (validated for the fact's category). Correcting an AI fact makes it
+`user_verified` and keeps the extracted value in `originalValue`. `200 { fact }`. DELETE →
+`200 { deleted: true }`. A rejected suggestion cannot be edited (`409 fact_already_reviewed`).
+
+### `POST /api/workspaces/:workspaceId/profile/facts/:factId/review`
+
+Body `{ decision: "accept"|"reject" }`, only for unreviewed AI suggestions (else `409
+fact_already_reviewed`). Accept → `user_verified`; reject → kept for traceability, hidden, and never
+suggested again. `200 { fact }`.
+
+### `GET /api/workspaces/:workspaceId/cvs`
+
+`200 { cvs: Cv[], capabilities }` (newest first).
+
+### `POST /api/workspaces/:workspaceId/cvs/uploads`
+
+Start an upload. Body `{ fileName (.pdf|.docx, must match mimeType), mimeType:
+"application/pdf"|"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+sizeBytes (1 – 10 485 760), title }` for a new CV, or `{ fileName, mimeType, sizeBytes, cvId }` for
+a new version of an existing CV. `201 { cvId, versionId, versionNumber, upload: { signedUrl, path,
+expiresAt, method: "PUT", headers: { content-type, x-upsert: "false" } } }`. The browser then `PUT`s
+the raw file to `signedUrl` (Supabase Storage, private bucket `cv-files`, path
+`<workspace>/<cv>/<version>.<ext>` chosen by the server). The pending version expires after 30
+minutes. Limits: 100 CVs per workspace, 50 versions per CV.
+
+### `POST /api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/complete`
+
+Body `{}`. The server downloads the stored object and verifies its real size, magic bytes and (DOCX)
+package structure, then extracts the text deterministically. `200 { cv, textExtracted, capabilities
+}`. A file that fails verification → `400 invalid_file` (version `rejected`, object deleted); nothing
+uploaded yet → `409 upload_missing` (state unchanged); expired → `409 upload_expired`.
+
+### `POST /api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/extract`
+
+Body `{}`. Structures the version's text into facts through Gemini (structured output). Every value
+must be found in the document text (grounding) and carry a verbatim evidence quote; the rest is
+dropped. Results are stored atomically as `ai_extracted_unverified` suggestions; earlier unreviewed
+suggestions from this version are replaced, reviewed facts are untouched. `200 { cv, factCount }`.
+Not configured → `503 extraction_not_configured` (no state change); model/storage failure → `502
+extraction_failed` with the version marked `failed` and existing facts unchanged; a run in progress →
+`409 extraction_in_progress`. Re-runs text extraction first when it never ran or failed.
+
+### `GET /api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/download`
+
+`200 { url, expiresInSeconds: 60 }` — a short-lived signed URL (`download=<original name>`).
+
+### `GET | PATCH | DELETE /api/workspaces/:workspaceId/cvs/:cvId`
+
+GET `200 { cv }`. PATCH body `{ title?, description? ("" clears), targetRoles? (≤ 10 × ≤ 80 chars) }`
+→ `200 { cv }`. DELETE (**owner/admin, or the member who created the CV**, else `403`) removes the CV
+and all versions, then their stored files: `200 { deleted: true, filesRemoved }` (`false` when file
+removal failed; the records are gone and the orphaned objects are unreachable). Unreviewed
+suggestions from the CV are removed; accepted or corrected facts stay with their source label.
+
+### `GET | POST /api/workspaces/:workspaceId/portfolio/sources`
+
+GET `200 { sources: PortfolioSource[], capabilities }`, where `PortfolioSource = { id, url, host,
+status: added|fetching|fetched|extracted|failed|blocked, lastError, finalUrl, hasContent, fetchedAt,
+extractedAt, reuseAuthorized, reuseAuthorizedAt, createdAt, canDelete, projects: PortfolioProject[]
+}` and `PortfolioProject = { id, sourceId, name, description, url, technologies[], role, evidence,
+confidence, status: suggested|confirmed, duplicateOf, reviewedAt, createdAt }`. POST body `{ url }`
+(scheme optional → https). The URL is validated statically (http/https only, no credentials, default
+ports only, no IP literals in any notation, no internal host names); `201 { source }`; duplicate →
+`409 portfolio_source_exists`; 20 per workspace.
+
+### `POST /api/workspaces/:workspaceId/portfolio/sources/:sourceId/fetch`
+
+Body `{}`. DNS check (every address public), robots.txt check, fetch through Firecrawl, final-URL
+re-check, then (if Gemini is configured) extraction into **suggested** projects and unverified facts.
+`200 { source, extracted, suggestions }` (`extracted: false` when only the page was stored because AI
+is not configured). Not configured → `503 portfolio_fetch_not_configured` (no state change); fetch
+refused/failed → `502 portfolio_fetch_failed` (source `failed`/`blocked` with `lastError`).
+
+### `POST /api/workspaces/:workspaceId/portfolio/sources/:sourceId/reuse` — owner/admin
+
+Body `{ authorized: boolean }`. Records consent to reuse this source's confirmed information across
+campaigns (spec §7). `200 { reuseAuthorized }`; members → `403`.
+
+### `DELETE /api/workspaces/:workspaceId/portfolio/sources/:sourceId`
+
+Owner/admin or the member who added it (else `403`). Unconfirmed suggestions from it are removed.
+
+### `POST /api/workspaces/:workspaceId/portfolio/projects/:projectId/review`
+
+Body `{ decision: "confirm"|"reject", edits?: { name?, description?, url?, role?, technologies? } }`.
+Only suggestions can be reviewed; a confirmed name that already exists → `409
+portfolio_project_duplicate`. `200 { reviewed: true }`.
 
 ### Any other `/api/*`
 
@@ -256,7 +396,8 @@ Body `{ "action": "skip" }` (the only action until CV upload ships in M4). Requi
 
 ## Conventions for new routes
 
-- Add the handler to `createRoutes` (`apps/web/src/lib/server/routes.ts`) and bind it in `route.ts`;
+- Add the handler to `createRoutes` (`apps/web/src/lib/server/routes.ts`, or a feature module such as
+  `identity-routes.ts` spread into it) and bind it in `route.ts`;
   it is wrapped by `createApiRoute` (envelope, request id, cookies, same-origin check).
 - Get identity with `requireUser`; call `requireMembership(sql, actor, workspaceId, roles?)` before any
   workspace-scoped work; run queries through `withUserContext` so RLS applies.

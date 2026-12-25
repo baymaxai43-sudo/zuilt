@@ -373,7 +373,43 @@ export function listMyInvitations(sql: Sql, actor: UserActor): Promise<PendingIn
  * Requires a workspace first, matching the onboarding order in spec §5.
  */
 export async function skipCvOnboarding(sql: Sql, actor: UserActor): Promise<AccountState> {
+  return finishCvOnboarding(sql, actor, 'skip');
+}
+
+/**
+ * Finish the onboarding CV step (spec §5 step 7): skip it, or record that a CV was
+ * uploaded. `uploaded` is accepted only when the caller really has an uploaded CV
+ * version (checked under RLS, M4 tables).
+ */
+export async function finishCvOnboarding(
+  sql: Sql,
+  actor: UserActor,
+  action: 'skip' | 'uploaded',
+): Promise<AccountState> {
   const state = await getAccountState(sql, actor);
+  if (action === 'uploaded') {
+    const [row] = await withUserContext(
+      sql,
+      actor,
+      (tx) => tx<{ n: number }[]>`
+      select count(*)::int as n from public.cv_versions
+      where created_by = auth.uid() and upload_status = 'uploaded'`,
+    );
+    if (!row || row.n === 0) {
+      throw new AppError('CONFLICT', 'Upload a CV first, or skip this step.', {
+        details: { reason: 'cv_not_uploaded' },
+      });
+    }
+    if (state.onboarding.completedAt === null) {
+      await withUserContext(sql, actor, async (tx) => {
+        await tx`
+          update public.user_profiles
+             set onboarding_cv_status = 'uploaded', onboarding_completed_at = now()
+           where user_id = auth.uid()`;
+      });
+    }
+    return getAccountState(sql, actor);
+  }
   if (state.needsWorkspace) {
     throw new AppError('CONFLICT', 'Create or join a workspace first.', {
       details: { reason: 'workspace_required' },

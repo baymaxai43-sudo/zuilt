@@ -29,8 +29,17 @@ describe('main navigation (spec §4.2)', () => {
   });
 
   it('accepts known section slugs only', () => {
-    expect(isSectionSlug('cv-library')).toBe(true);
-    for (const bad of ['settings', 'invite', 'constructor', '__proto__', 'toString', '']) {
+    expect(isSectionSlug('campaigns')).toBe(true);
+    for (const bad of [
+      'cv-library',
+      'profile',
+      'settings',
+      'invite',
+      'constructor',
+      '__proto__',
+      'toString',
+      '',
+    ]) {
       expect(isSectionSlug(bad)).toBe(false);
     }
   });
@@ -45,5 +54,8 @@ describe('main navigation (spec §4.2)', () => {
     expect(isActiveNavItem(settings, '/app/invite')).toBe(true);
     expect(isActiveNavItem(campaigns, '/app/campaigns/123')).toBe(true);
     expect(isActiveNavItem(campaigns, '/app/campaignsx')).toBe(false);
+    const cvLibrary = NAV_ITEMS[3]!;
+    expect(cvLibrary).toMatchObject({ href: '/app/cv-library', available: true });
+    expect(isActiveNavItem(cvLibrary, '/app/profile')).toBe(true);
   });
 });

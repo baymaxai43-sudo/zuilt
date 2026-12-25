@@ -1,0 +1,29 @@
+{
+  "name": "@zuilt/identity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zuilt/ai": "workspace:*",
+    "@zuilt/db": "workspace:*",
+    "@zuilt/errors": "workspace:*",
+    "@zuilt/logger": "workspace:*",
+    "@zuilt/workspaces": "workspace:*",
+    "fflate": "^0.8.4",
+    "unpdf": "^3.1.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

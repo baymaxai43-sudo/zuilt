@@ -22,16 +22,17 @@ pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/
 compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
 Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit                | Responsibility                                                                                                                                                   | Depends on                       |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                         | —                                |
-| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                        | —                                |
-| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                | errors, zod                      |
-| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                         | config, errors, logger, postgres |
-| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (stub), `getAiProvider(env)`                                                                                            | config, errors                   |
-| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens | db, errors, zod                  |
-| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                             | all packages, `@supabase/ssr`    |
-| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                  | config, db, errors, logger       |
+| Unit                | Responsibility                                                                                                                                                     | Depends on                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                           | —                                                 |
+| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                          | —                                                 |
+| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                  | errors, zod                                       |
+| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                           | config, errors, logger, postgres                  |
+| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                        | config, errors                                    |
+| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens   | db, errors, zod                                   |
+| `@zuilt/identity`   | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter | ai, db, errors, logger, workspaces, unpdf, fflate |
+| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                               | all packages, `@supabase/ssr`                     |
+| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                    | config, db, errors, logger                        |
 
 ## 3. Configuration
 
@@ -46,8 +47,11 @@ Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 - Web: `src/instrumentation.ts` validates at server boot. Under `next start` an invalid environment
   logs a `fatal` line and exits with code 1. Worker and migrate CLI do the same.
 - From M2, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are required in production.
-  `SUPABASE_SERVICE_ROLE_KEY` stays optional: no M2 code path uses it. `GEMINI_API_KEY` becomes
-  required in M6.
+  `SUPABASE_SERVICE_ROLE_KEY` stays optional: no code path uses it (M4 storage runs with the user's
+  own access token). `GEMINI_API_KEY` (M4 CV/portfolio extraction) and `FIRECRAWL_API_KEY` (M4
+  portfolio fetching) are optional: without them those features answer "not configured" (`503`) and
+  `/api/health` shows `ai: false` / `portfolioFetch: false`. `FIRECRAWL_API_URL` defaults to
+  `https://api.firecrawl.dev`. A `NEXT_PUBLIC_*FIRECRAWL*` variable is rejected like other secrets.
 - The proxy reads the Supabase variables at runtime through `loadPublicEnv(process.env)`, so they are
   not inlined at build time; one build can be deployed to any environment.
 
@@ -204,6 +208,31 @@ workspace_not_found`) and role (`ZA403 forbidden`); `count_workspace_owners`.
 
 \* not while they are the last owner. Several owners are allowed (co-owners).
 
+### 7.3 M4 schema (`20261225300000_identity_cv_library.sql`)
+
+| Table                     | Purpose                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `professional_identities` | One per workspace (created on first use)                                                                     |
+| `professional_facts`      | Category + JSON value, source/scope/verification/confidence/evidence/original value, review and rejection    |
+| `cvs`                     | Title, description, `target_roles[]`, current version (deferrable FK)                                        |
+| `cv_versions`             | Immutable versions: storage path, original name, MIME, sizes, sha256, upload + extraction status and reasons |
+| `portfolio_sources`       | URL/host, fetch/extraction status and reason, untrusted fetched text + hash, reuse consent (by/at)           |
+| `portfolio_projects`      | Suggested/confirmed/rejected projects with evidence, confidence, duplicate link                              |
+
+- Composite FKs `(id, workspace_id)` keep children in their parent's workspace; every table has RLS
+  (SELECT for members) and **no write grants** for API roles.
+- Write path: `private.add/update/review/delete_professional_fact`, `create_cv_upload`,
+  `complete_cv_upload`, `reject_cv_upload`, `record_cv_text`, `claim/record/fail_cv_extraction`,
+  `update_cv`, `delete_cv`, `add_portfolio_source`, `claim_portfolio_source`, `record_portfolio_fetch`,
+  `record_portfolio_extraction`, `fail_portfolio_source`, `review_portfolio_project`,
+  `set_portfolio_reuse`, `delete_portfolio_source`; internal (not granted): `require_workspace_role`,
+  `ensure_professional_identity`, `insert_extracted_facts`, `lock_cv_version`, `lock_portfolio_source`.
+  Storage policy helpers `cv_object_workspace`, `can_read/upload/delete_cv_object`.
+- Every state change is audited (`profile.fact_*`, `cv.upload_started`, `cv.version_uploaded`,
+  `cv.version_rejected`, `cv.extraction_succeeded|failed`, `cv.updated`, `cv.deleted`, `portfolio.*`).
+- Limits: 1000 facts, 100 CVs, 20 portfolio sources per workspace; 50 versions per CV; extracted text ≤
+  200 000 chars; fetched page text ≤ 100 000 chars.
+
 ## 8. Health
 
 `GET /api/health` = liveness + readiness. The probe runs `select 1` and reads the latest applied
@@ -216,9 +245,17 @@ not set (200), `unhealthy` when the DB is down or times out (503). Error text fr
 `packages/ai` defines `AiProvider { name, model, isConfigured(), generate(request) }` and a registry
 containing only `gemini`. `getAiProvider(env)` is the single place a provider is chosen
 (`AI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_API_KEY`). There is no fallback chain: when Gemini is missing or
-fails, the call fails with a typed error. In M1 `generate()` returns `CONFIG_ERROR` without a key and
-`NOT_IMPLEMENTED` with one; real calls, structured output and tool calling arrive in M6. The provider
-never serializes its key.
+fails, the call fails with a typed error.
+
+Since M4 `GeminiProvider.generate()` calls `POST /v1beta/models/<model>:generateContent` (key in the
+`x-goog-api-key` header, never in the URL or serialised output): system messages become
+`systemInstruction`; `responseSchema` turns on `responseMimeType: application/json` + the schema
+(structured output); temperature defaults to 0; a 60 s timeout composes with the caller's
+`AbortSignal`. Failures are `AiProviderError` (`UPSTREAM_ERROR`, not exposed) with a stable reason:
+`ai_timeout`, `ai_unreachable`, `ai_rate_limited`, `ai_unauthorized`, `ai_http_error`, `ai_blocked`
+(safety/finish reasons), `ai_truncated`, `ai_empty`, `ai_bad_json`. Response bodies of failed calls are
+discarded unread. The HTTP handling is unit-tested with an injected `fetch`; **no live call has been
+made yet** (no key; see deferred.md). Tool calling arrives with the agent (M6/M7).
 
 ## 10. Worker
 
@@ -283,13 +320,101 @@ asks for. Only the anon key is used.
   and role; panel lists the user's workspaces (from memberships loaded under RLS), "+ Create
   workspace" (`/app/workspaces/new`) and "Workspace settings" for owners/admins. Escape and outside
   click close it; focus moves into the panel and back to the button.
-- **Unbuilt sections** (Agent, Campaigns, CV Library, Opportunities, Applications, Activity,
-  Integrations, Billing) resolve to `app/app/[section]/page.tsx`, an allow-listed page that names the
+- **Unbuilt sections** (Agent, Campaigns, Opportunities, Applications, Activity, Integrations,
+  Billing; CV Library shipped in M4) resolve to `app/app/[section]/page.tsx`, an allow-listed page that names the
   milestone that delivers it and shows no data. Unknown slugs are 404.
 - **Settings** (`/app/settings`): general (rename for owners/admins, read-only otherwise), members
   (role select and remove only where the matrix allows), transfer ownership (owners), leave (disabled
   with an explanation for the last owner), delete with typed-name confirmation (owners). The page
   loads data as the user under RLS; the forms carry no authority (the API and DB re-check).
+
+## 11b. Professional identity, CV library and portfolio (M4)
+
+Code: `packages/identity` (services and pipeline), `apps/web/src/lib/server/identity-routes.ts`
+(API), `app/app/cv-library`, `app/app/profile`, `components/cv-library.tsx`,
+`components/profile-editor.tsx`, onboarding CV step. Schema: §7.3.
+
+**Facts (spec §3.3, §6.3, §6.4).** Everything ZUILT knows about the professional identity is a
+`professional_facts` row: category + JSON value (zod schema per category, `facts.ts`), `source`
+(`user`/`cv`/`portfolio`) with a reference to the CV version or portfolio source and a source label
+that survives deletion, `scope` (`professional_identity`; `workspace` allowed; campaign scope arrives
+with M5 and nothing is promoted automatically), timestamps, `confidence` + verbatim `evidence` for AI
+facts, `original_value` when a user corrected an AI value, `review_after` (review policy hook) and
+`verification_status`: `user_provided` | `ai_extracted_unverified` | `user_verified`. DB constraints
+make the combinations honest (a user fact cannot carry a confidence; an unverified fact must; only
+unverified suggestions can be rejected). The profile shows user-provided and user-verified facts;
+unverified ones sit in a review queue (accept / correct / reject) and are never presented as
+verified. Rejected and corrected values are never re-suggested.
+
+**CV upload (signed URLs, private bucket).**
+
+1. `POST …/cvs/uploads` validates name/type/size, creates the CV (or the next version number under a
+   row lock) and a `pending_upload` version through `private.create_cv_upload`; the object path
+   `<workspace>/<cv>/<version>.<ext>` is decided by the database, never the client.
+2. The server asks Supabase Storage for a signed upload URL **with the user's access token**
+   (`AuthGateway.getAccessToken()`), so the bucket's INSERT policy is evaluated for that user; the
+   browser `PUT`s the file straight to Storage (the app server never proxies the bytes).
+3. `…/complete` downloads the object (size-capped stream), checks real size ≤ 10 MiB, magic bytes
+   (`%PDF-` / ZIP) against the declared type and, for DOCX, the OOXML structure from the ZIP central
+   directory only (entry count and uncompressed-size caps: no zip bombs). A bad file is `rejected`
+   with its reason and the object deleted. A good one is marked `uploaded` with its sha256 and becomes
+   current if it is the newest. Originals are immutable: no UPDATE policy, `x-upsert: false`, and a new
+   version never overwrites an old one.
+4. Text is extracted deterministically (pdf.js via `unpdf`, ≤ 50 pages, no font/eval features; DOCX
+   `word/document.xml` runs/tabs/paragraphs) and stored on the version (`text_extracted`), or the
+   version records `text_failed` with a reason (`text_empty` for scans — no OCR yet).
+
+**Extraction (Gemini only, `extraction/structure.ts`).** Claim (`processing`, stale runs reclaimable
+after 10 min; concurrent runs → `409`) → model call outside any transaction → parse → ground → one
+transactional `private.record_cv_extraction` that replaces only earlier _unreviewed_ suggestions of
+that version and inserts the new ones (skipping known/rejected/corrected values). Any failure goes to
+`private.fail_cv_extraction` (`failed` + reason); because the write is a single statement-level
+transaction, a failure at any step leaves existing facts exactly as they were (tested for provider
+errors, malformed output and a DB failure injected mid-batch). Without `GEMINI_API_KEY` nothing is
+claimed or written: `503 extraction_not_configured`.
+
+**No invented facts.** The model gets the text only inside a block delimited by a random per-call
+boundary, with system rules that the content is untrusted data and that only explicitly written
+information may be returned with a verbatim evidence quote. Its JSON is then re-validated (zod, value
+schemas) and **grounded**: key fields (names, titles, organisations, institutions, skills, links,
+project names…) must occur in the source text after normalisation or the item is dropped; optional
+fields that do not occur are dropped individually; evidence must occur verbatim; `current` survives only
+with "present/current" in the evidence; link kinds are derived from the host, not the model.
+`TestOnlyStubAiProvider` (in `@zuilt/identity/testing`, never imported by app code) drives tests.
+
+**Portfolio (spec §7, §16).** `portfolio_sources` (URL, status, last error, fetched text, reuse
+consent) and `portfolio_projects` (suggested → confirmed/rejected, duplicate detection against
+confirmed projects). SSRF defence in depth (`portfolio/url.ts`, `ip.ts`, `safe-fetch.ts`):
+
+- static policy on submit and on every hop: http/https only, no credentials, default ports only, no IP
+  literals in any notation (WHATWG parsing normalises decimal/octal/hex forms first), no single-label,
+  `localhost`, `.local`, `.internal`, `.home.arpa`, metadata host names;
+- DNS: **every** resolved address must be globally routable (loopback, RFC 1918, CGNAT, link-local incl.
+  `169.254.169.254`, multicast, reserved, documentation, ULA, IPv4-mapped/compatible, NAT64, 6to4,
+  Teredo are refused);
+- our own HTTP client pins the connection to the checked address (custom `lookup`, no rebinding),
+  follows at most 3 redirects manually and re-checks each one, caps time and size, sends no cookies;
+- robots.txt is checked through that client (RFC 9309 semantics, our product token `zuilt`, 5xx =
+  disallow); Firecrawl (`FirecrawlAdapter`, `/v1/scrape`, markdown) fetches the page, and the final URL
+  it reports is re-validated (static + DNS);
+- page text is untrusted: stored as data, size-capped, only ever given to the model inside the
+  untrusted block, and grounded like CV text.
+
+Suggestions are not profile information until a person confirms them; confirmed projects are reusable
+by campaigns only when an owner/admin set `reuse_authorized` (`listReusablePortfolioProjects`, the M5
+hook). Without `FIRECRAWL_API_KEY` links are stored and `…/fetch` answers `503
+portfolio_fetch_not_configured`.
+
+**Campaign hook (M5).** CVs carry `target_roles` for role association. Campaign association will be a
+`campaign_cvs (campaign_id, cv_id)` join table plus campaign-scoped facts with a campaign FK; nothing in
+M4 needs to change for it. M4 work runs inside the request; the M10 worker will call the same pipeline
+functions.
+
+**Storage policies** (`storage.objects`, bucket `cv-files`, private, 10 MiB, PDF/DOCX MIME allowlist):
+SELECT for members of the workspace in the path; INSERT only to the exact path of an unexpired
+pending version the caller started; DELETE only for objects no live version references (after a CV is
+deleted or an upload rejected); no UPDATE. The CI shim recreates a minimal `storage` schema so these
+policies are tested on vanilla Postgres; on Supabase the migration creates the bucket and policies.
 
 ## 12. Security baseline (M1)
 
@@ -306,10 +431,12 @@ asks for. Only the anon key is used.
 → format check → lint → typecheck → migrations against a Postgres 16 service container (applied, then
 re-run to prove idempotency) → tests including DB integration tests → build → worker smoke (`--once`)
 → web smoke (`next start`, `/api/health` must report `ok`; M2: `/login` 200, `/app` redirects, `/api/me`
-answers `CONFIG_ERROR` because CI has no Supabase project). DB integration suites create and drop
-their own databases on the service container.
+answers `CONFIG_ERROR` because CI has no Supabase project; M3: settings/section pages gated, cross-site
+switch refused; M4: health reports migration `20261225300000`, `/app/cv-library` and `/app/profile`
+gated, cross-site CV upload refused). DB integration suites create and drop their own databases on the
+service container.
 
-## 14. Architectural decisions (M1, M2, M3)
+## 14. Architectural decisions (M1–M4)
 
 | Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -325,3 +452,9 @@ their own databases on the service container.
 | M3: active workspace stays a membership-checked cookie (not a URL segment)                          | Keeps M2's contract; switching needs no route changes; every read re-checks membership | One active workspace per browser, not per tab                                                   |
 | M3: last-owner rule enforced three times: function check, workspace row lock, deferred trigger      | Business rule must hold under concurrency and for privileged writes                    | Account deletion of a last owner is allowed and leaves the workspace ownerless (deferred.md)    |
 | M3: admins manage admins and members; only owners manage owners; co-owners allowed                  | Spec gives roles but no matrix; this is the least-surprising split                     | Matrix documented in §7.2; changing it means a migration plus the permission module             |
+| M4: CV storage calls run with the user's access token, not the service-role key                     | Bucket RLS decides every upload/read/delete; least privilege                           | Needs `getAccessToken()` on the gateway; live signing semantics verified later (deferred.md)    |
+| M4: browser uploads straight to Storage via a signed URL; server verifies the stored bytes after    | No large bodies through the app; the declared type is never trusted                    | Upload is a 3-step flow (start → PUT → complete); pending versions expire after 30 min          |
+| M4: extraction is synchronous in the request for now                                                | No durable queue yet (M10); runs are claimable/stale-safe and transactional            | Long CVs hold a request up to the model timeout; moves to the worker in M10                     |
+| M4: grounding filter after structured output                                                        | Spec: never invent facts; model output is not trusted                                  | Paraphrased descriptions are dropped (only verbatim text is kept); users can add their own      |
+| M4: portfolio suggestions are stored but are not profile data until confirmed                       | A paid fetch/extraction is not lost on reload; consent stays explicit                  | `portfolio_projects.status` and fact verification carry the distinction                         |
+| M4: own SSRF-safe client for robots.txt + Firecrawl for page content (final URL re-checked)         | Firecrawl renders JS pages; our client enforces address policy where we connect        | Firecrawl's own fetches are outside our network; only its reported final URL can be checked     |

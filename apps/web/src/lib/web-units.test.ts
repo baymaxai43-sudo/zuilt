@@ -141,7 +141,13 @@ describe('routes without a database', () => {
 
   it('returns 401 for signed-out requests before any database access', async () => {
     const auth = new FakeAuth(noDb);
-    const routes = createRoutes({ logger: silent, env: () => env, sql: noDb, auth: auth.gateway });
+    const routes = createRoutes({
+      logger: silent,
+      env: () => env,
+      sql: noDb,
+      auth: auth.gateway,
+      identity: noDb,
+    });
     const res = await new TestBrowser().call(routes.me);
     expect(res.status).toBe(401);
   });
@@ -151,6 +157,7 @@ describe('routes without a database', () => {
       logger: silent,
       env: () => env,
       sql: noDb,
+      identity: noDb,
       auth: () => {
         throw new ConfigError('Supabase Auth is not configured: set NEXT_PUBLIC_SUPABASE_URL');
       },
@@ -170,6 +177,7 @@ describe('routes without a database', () => {
       logger: silent,
       env: () => env,
       sql: noDb,
+      identity: noDb,
       auth: new FakeAuth(noDb).gateway,
     });
     const res = await new TestBrowser().call(routes.register, {
@@ -187,6 +195,9 @@ describe('auth email links', () => {
     logger: silent,
     env: () => loadServerEnv({}),
     sql: () => {
+      throw new Error('unused');
+    },
+    identity: () => {
       throw new Error('unused');
     },
     auth: (cookies) => ({

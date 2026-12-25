@@ -2,6 +2,109 @@
 
 Newest first. One entry per milestone (or significant change), listing exact files, migrations and tests.
 
+## Current status (resume here)
+
+| Milestone                                | Status                      | Merged as             |
+| ---------------------------------------- | --------------------------- | --------------------- |
+| M1 Foundation and architecture           | Done                        | PR #1 (`3590fe0`)     |
+| M2 Authentication and workspace creation | Done                        | PR #2 (`6444ad6`)     |
+| M3 Workspace management                  | Done                        | PR #3 (`7e6b4e6`)     |
+| M4 Professional identity and CV library  | Done (live checks deferred) | PR #4 (squash-merged) |
+| M5 Campaign management                   | **Next**                    | —                     |
+
+**Next step — M5 Campaign management** (spec §3.4, §4.5, §6.3, §18 M5): `campaigns` and
+`campaign_context` tables with RLS (same private.* write pattern), campaign CRUD/archiving, campaign-
+scoped context records (never promoted to the identity automatically), CV association through a
+`campaign_cvs (campaign_id, cv_id)` join table (hook described in architecture §11b), portfolio reuse
+through `listReusablePortfolioProjects` (only sources with `reuse_authorized`), the Campaigns section
+replacing its placeholder, and campaign-scoped `professional_facts.scope` with a campaign FK.
+
+**Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
+(then `pnpm db:migrate` applies M1–M4, including the `cv-files` bucket and storage policies),
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `FIRECRAWL_API_KEY`, and a hosting target. See
+[deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-25 — M4 Professional Identity and CV Library
+
+**Inspected first:** spec §3.3, §4.6, §6.3, §6.4, §7, §15, §16, §18 (M4), §19; `docs/*`; M1–M3 on
+`main` (7e6b4e6). No `DATABASE_URL`, `GEMINI_API_KEY` or `FIRECRAWL_API_KEY` was available, so nothing
+ran against the live project or paid APIs; no other Supabase project was touched.
+
+**Delivered**
+
+- Migration `20261225300000_identity_cv_library`: tables `professional_identities`,
+  `professional_facts`, `cvs`, `cv_versions`, `portfolio_sources`, `portfolio_projects` (RLS on all,
+  member SELECT only, no write grants, composite workspace FKs, honesty constraints on verification /
+  confidence / source); 21 role-checked `private.*` operations + internal helpers; audit entries for
+  every change; private `cv-files` bucket (10 MiB, PDF/DOCX) and `storage.objects` policies (read by
+  members, insert only to the caller's own unexpired pending path, delete only unreferenced objects,
+  no update). CI shim gained a minimal `storage` schema.
+- `packages/ai`: real Gemini `generateContent` with structured output, timeouts, typed
+  `AiProviderError` reasons, key never serialised.
+- `packages/config`: `FIRECRAWL_API_KEY`, `FIRECRAWL_API_URL`; `portfolioFetch` in the configuration
+  status; `NEXT_PUBLIC_*FIRECRAWL*` refused; `CURRENT_MILESTONE = 'M4'`.
+- `packages/identity` (new): `facts.ts` (15 categories, value schemas), `files.ts` (MIME/magic bytes,
+  DOCX structure, limits), `text-extraction.ts` (pdf.js via `unpdf`, DOCX via `fflate`),
+  `extraction/structure.ts` + `grounding.ts` (prompt-injection hygiene, response schemas, grounding),
+  `portfolio/{ip,url,safe-fetch,robots,fetcher}.ts` (SSRF protection, robots.txt, Firecrawl adapter),
+  `storage.ts` (Supabase Storage REST adapter acting as the user), `service.ts` (RLS reads/writes),
+  `pipeline.ts` (upload → verify → text → extract; portfolio fetch → extract; delete), `errors.ts`,
+  `schemas.ts`, `testing.ts` (TEST-ONLY stub AI provider, memory storage, test adapter, PDF/DOCX
+  builders).
+- `packages/workspaces`: `finishCvOnboarding` (`skip` | `uploaded`), `cvStepInput` accepts `uploaded`.
+- Web: `AuthGateway.getAccessToken()`; `WebServices.identity()` (AI, portfolio, per-user storage);
+  `lib/server/identity-routes.ts` with 19 handlers and 15 route files under
+  `api/workspaces/[workspaceId]/{profile,cvs,portfolio}`; pages `/app/cv-library` and `/app/profile`;
+  components `cv-library.tsx`, `profile-editor.tsx`, `onboarding-cv.tsx`; onboarding CV step now uploads
+  or skips; navigation: CV Library is live (profile highlighted under it); CI web smoke extended.
+- Dependencies: `unpdf` 3.1.0, `fflate` 0.8.4 (identity); `unpdf` is a server external package.
+- Docs: architecture (§2, §3, §7.3, §9, §11b, §13, §14), api (M4 section), deferred, README,
+  `.env.example`.
+
+**Tests (Vitest), 279 total (+119):** errors 9, logger 9, config 12, ai 10, db 9 unit + 5
+integration, worker 5, workspaces 13 unit + 40 integration, identity 95 unit (files/text 9, SSRF 74,
+extraction parsing 9, storage adapter 3) + 13 DB integration, web 9 health + 22 units + 4 navigation
+
+- 5 Supabase gateway + 8 M2 + 6 M3 + 5 M4 route integration. 77 run against Postgres when
+  `TEST_DATABASE_URL` is set.
+
+M4 DB coverage: no direct writes on any new table and internals not executable; every public table has
+RLS; facts add/edit/delete with validation; cross-workspace access to facts/CVs/versions/portfolio is
+404 at service and SQL level; upload → verify → text → versions (v2 becomes current, originals kept);
+type-mismatched file rejected and its object deleted; missing upload leaves state unchanged; extraction
+not configured changes nothing; extraction stores grounded unverified suggestions with source labels;
+accept / correct (original kept) / reject; re-extraction keeps reviewed facts and never re-suggests
+rejected or corrected values; **failed extraction (provider error, malformed output, DB failure
+injected mid-batch) leaves every existing fact byte-identical**; concurrent extraction refused; CV
+update/delete permissions (member cannot delete others' CVs), accepted facts survive CV deletion,
+storage-removal failure reported; storage policies (upload only to own pending path, expired path
+refused, live objects undeletable, no overwrite, members read, private 10 MiB bucket); portfolio URL
+validation, honest not-configured, robots unreachable → recorded failure, fetched-only when AI is off,
+suggestions → confirm → reuse consent (members 403).
+
+SSRF unit coverage: 28 refused and 5 allowed address forms (IPv4 private/loopback/link-local/metadata/
+CGNAT/multicast/reserved, IPv6 loopback/ULA/link-local/multicast/mapped/compatible/NAT64/6to4/Teredo/
+documentation, zone ids); 22 URL policy cases (schemes, credentials, ports, decimal/octal/hex IP
+literals, IPv6 literals, internal names, length); DNS checks (mixed public/private answers refused);
+a local HTTP server proves connection pinning, redirect re-validation (to a private host and to the
+metadata IP — the internal endpoint is never hit), redirect/size/time limits; robots.txt groups, wildcards
+and status handling; final-URL re-check after the adapter; Firecrawl request shape and failure mapping.
+
+**Verified locally:** format, lint, typecheck, all tests against Postgres 17, production build,
+migrations on a fresh database (and re-run); `next start` smoke against a local fake Supabase Auth +
+Storage API that enforces the bucket policies via SQL: register → workspace → onboarding CV page offers
+upload → signed upload → PUT → complete (pdf.js text extraction inside the Next runtime) → extract
+answers 503 not configured → DOCX new version becomes current → fake PDF rejected and its object
+removed → signed download link → rename/describe/roles → onboarding finished as `uploaded` → add fact →
+SSRF URL refused → portfolio fetch 503 not configured → `/app/cv-library` and `/app/profile` render →
+outsider gets 404 → delete CV removes all stored objects. The only server log errors were the two
+expected 503 "not configured" answers.
+
+**Issues found and fixed during M4:** storage DELETE also evaluates the SELECT policy, so the read
+policy now covers every object of the member's workspace (caught by the storage-policy test); the
+re-extraction de-duplication now also respects rejected and user-corrected values (caught by the review
+test); pdf.js options adjusted to the bundled version (`isEvalSupported` no longer exists).
+
 ## 2026-12-25 — M3 Workspace Management
 
 **Inspected first:** spec §3.2, §4.1, §4.2, §4.7, §15, §16, §18 (M3), §19; `docs/*`; M1+M2 on `main`

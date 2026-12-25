@@ -18,9 +18,10 @@ const nextConfig: NextConfig = {
     '@zuilt/db',
     '@zuilt/ai',
     '@zuilt/workspaces',
+    '@zuilt/identity',
   ],
   // Native-ish Node driver: keep it out of the server bundle.
-  serverExternalPackages: ['postgres'],
+  serverExternalPackages: ['postgres', 'unpdf'],
   typedRoutes: true,
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];

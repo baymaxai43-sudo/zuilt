@@ -151,6 +151,7 @@ describe('loadServerEnv', () => {
       supabase: true,
       supabaseServiceRole: false,
       ai: false,
+      portfolioFetch: false,
     });
   });
 
