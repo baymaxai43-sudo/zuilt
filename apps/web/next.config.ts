@@ -11,7 +11,14 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   // Workspace packages ship TypeScript source; Next compiles them.
-  transpilePackages: ['@zuilt/config', '@zuilt/errors', '@zuilt/logger', '@zuilt/db', '@zuilt/ai'],
+  transpilePackages: [
+    '@zuilt/config',
+    '@zuilt/errors',
+    '@zuilt/logger',
+    '@zuilt/db',
+    '@zuilt/ai',
+    '@zuilt/workspaces',
+  ],
   // Native-ish Node driver: keep it out of the server bundle.
   serverExternalPackages: ['postgres'],
   typedRoutes: true,

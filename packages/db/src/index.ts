@@ -17,3 +17,4 @@ export {
   type MigrationFile,
   type MigrationResult,
 } from './migrations';
+export { withUserContext, withAnonContext, type Tx, type UserActor } from './context';
