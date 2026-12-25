@@ -112,6 +112,12 @@ export function createSupabaseAuthGateway(
       return data.user ? toSessionUser(data.user) : null;
     },
 
+    async getAccessToken() {
+      const { data, error } = await client.auth.getSession();
+      if (error) return null;
+      return data.session?.access_token ?? null;
+    },
+
     async signUp({ email, password, displayName, emailRedirectTo }) {
       const { data, error } = await client.auth.signUp({
         email,

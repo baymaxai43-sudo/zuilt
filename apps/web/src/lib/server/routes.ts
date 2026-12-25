@@ -32,12 +32,13 @@ import {
   previewInvitation,
   requireMembership,
   revokeInvitation,
-  skipCvOnboarding,
+  finishCvOnboarding,
   uuidParam,
   type Membership,
 } from '@zuilt/workspaces';
 import { createApiRoute, readJson, type ApiContext, type RouteParams } from '@/lib/api/handler';
 import { safeNextPath } from '@/lib/auth/redirects';
+import { createIdentityRoutes } from './identity-routes';
 import type { WebServices } from './services';
 import {
   ACTIVE_WORKSPACE_COOKIE,
@@ -123,6 +124,9 @@ export function createRoutes(services: WebServices) {
     requireUser(services.auth(ctx.cookies));
 
   return {
+    // ---- M4: professional identity, CV library, portfolio (identity-routes.ts) ----
+    ...createIdentityRoutes(services),
+
     // ---- Authentication ------------------------------------------------------
     register: route(async (ctx) => {
       const input = await readJson(ctx.request, registerInput);
@@ -357,8 +361,8 @@ export function createRoutes(services: WebServices) {
     // ---- Onboarding ------------------------------------------------------------
     onboardingCv: route(async (ctx) => {
       const { actor } = await authed(ctx);
-      await readJson(ctx.request, cvStepInput);
-      const account = await skipCvOnboarding(services.sql(), actor);
+      const { action } = await readJson(ctx.request, cvStepInput);
+      const account = await finishCvOnboarding(services.sql(), actor, action);
       return {
         data: { onboarding: account.onboarding, needsOnboarding: account.needsOnboarding },
       };

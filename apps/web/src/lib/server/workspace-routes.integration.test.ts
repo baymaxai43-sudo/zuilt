@@ -10,6 +10,7 @@ import { createTestDatabase, type TestDatabase } from '@zuilt/db/testing';
 import { createLogger } from '@zuilt/logger';
 import { FakeAuth } from '@/test/fake-auth';
 import { TestBrowser } from '@/test/browser';
+import { identityAdaptersFromEnv } from './services';
 import { createRoutes, type Routes } from './routes';
 import { ACTIVE_WORKSPACE_COOKIE } from './session';
 
@@ -76,6 +77,7 @@ describe.skipIf(!baseUrl)('workspace management routes (TEST_DATABASE_URL)', () 
       env: () => env,
       sql: () => db.sql,
       auth: (cookies) => auth.gateway(cookies),
+      identity: () => identityAdaptersFromEnv(env),
     });
   }, 60_000);
 
