@@ -1,0 +1,206 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import {
+  assignableRoles,
+  getWorkspaceDetails,
+  leaveRefusal,
+  listMembers,
+  permissionsFor,
+  removalRefusal,
+} from '@zuilt/workspaces';
+import {
+  DeleteWorkspaceForm,
+  LeaveWorkspaceButton,
+  MemberActions,
+  RenameWorkspaceForm,
+  TransferOwnershipForm,
+} from '@/components/settings-forms';
+import { Alert, Card } from '@/components/ui';
+import { defaultServices } from '@/lib/server/services';
+import { toActor } from '@/lib/server/session';
+import { requireAppViewer } from '@/lib/server/viewer';
+
+export const metadata: Metadata = { title: 'Workspace settings' };
+export const dynamic = 'force-dynamic';
+
+const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
+
+/**
+ * Workspace settings for the active workspace. Every member can see the member list
+ * and leave; owners/admins rename and manage members; owners transfer ownership and
+ * delete. Data is loaded under RLS for the signed-in user; actions are re-checked by
+ * the API and the database.
+ */
+export default async function WorkspaceSettingsPage() {
+  const viewer = await requireAppViewer('/app/settings');
+  const { active } = viewer;
+  const sql = defaultServices.sql();
+  const actor = toActor(viewer.user);
+  const [details, members] = await Promise.all([
+    getWorkspaceDetails(sql, actor, active.workspaceId),
+    listMembers(sql, actor, active.workspaceId),
+  ]);
+  const can = permissionsFor(active.role);
+  const ownerCount = members.filter((m) => m.role === 'owner').length;
+  const label = (m: { displayName: string | null; email: string | null }) =>
+    m.displayName ?? m.email ?? 'Unknown member';
+  const transferCandidates = members
+    .filter((m) => m.userId !== viewer.user.id && m.role !== 'owner')
+    .map((m) => ({
+      userId: m.userId,
+      label: m.displayName && m.email ? `${m.displayName} (${m.email})` : label(m),
+    }));
+  const leaveBlocked = leaveRefusal(active.role, ownerCount) !== null;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Workspace settings</h1>
+        <p className="mt-1 text-sm text-muted">
+          <strong className="text-ink">{active.name}</strong> · you are{' '}
+          {active.role === 'member' ? 'a member' : `an ${active.role}`}
+        </p>
+      </div>
+
+      <Card>
+        <h2 className="text-lg font-semibold">General</h2>
+        {can.canEditSettings ? (
+          <div className="mt-4">
+            <RenameWorkspaceForm workspaceId={active.workspaceId} currentName={details.name} />
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-muted">
+            Only owners and admins can change workspace settings.
+          </p>
+        )}
+        <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+          {!can.canEditSettings ? (
+            <div>
+              <dt className="text-muted">Name</dt>
+              <dd className="font-medium">{details.name}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt className="text-muted">Workspace ID</dt>
+            <dd className="break-all font-mono text-xs">{details.slug}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Created</dt>
+            <dd className="font-medium">{dateFormat.format(new Date(details.createdAt))}</dd>
+          </div>
+        </dl>
+      </Card>
+
+      <Card>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">Members</h2>
+            <p className="text-sm text-muted">
+              {members.length} {members.length === 1 ? 'person' : 'people'} in this workspace.
+            </p>
+          </div>
+          {can.canInvite ? (
+            <Link
+              href="/app/invite"
+              className="inline-flex items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            >
+              Invite people
+            </Link>
+          ) : null}
+        </div>
+        <ul className="mt-4 divide-y divide-slate-200">
+          {members.map((m) => {
+            const isSelf = m.userId === viewer.user.id;
+            const assignable =
+              isSelf && m.role === 'owner' && ownerCount <= 1
+                ? [] // the last owner cannot step down; transfer ownership instead
+                : assignableRoles(active.role, m.role);
+            const canRemove =
+              !isSelf &&
+              removalRefusal({ caller: active.role, target: m.role, isSelf, ownerCount }) === null;
+            return (
+              <li
+                key={m.userId}
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">
+                    {label(m)}
+                    {isSelf ? <span className="text-muted"> (you)</span> : null}
+                  </p>
+                  <p className="truncate text-xs text-muted">
+                    {m.displayName && m.email ? `${m.email} · ` : ''}
+                    <span className="capitalize">{m.role}</span> · joined{' '}
+                    {dateFormat.format(new Date(m.joinedAt))}
+                  </p>
+                </div>
+                <MemberActions
+                  workspaceId={active.workspaceId}
+                  userId={m.userId}
+                  memberLabel={label(m)}
+                  currentRole={m.role}
+                  assignable={assignable}
+                  canRemove={canRemove}
+                />
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-4 text-xs leading-relaxed text-muted">
+          Owners manage everything, including other owners. Admins rename the workspace, invite
+          people and manage members and admins. Members use the workspace. A workspace always keeps
+          at least one owner.
+        </p>
+      </Card>
+
+      {can.canTransferOwnership ? (
+        <Card>
+          <h2 className="text-lg font-semibold">Transfer ownership</h2>
+          <p className="mt-1 text-sm text-muted">
+            Make another member the owner. You become an admin.
+          </p>
+          <div className="mt-4">
+            {transferCandidates.length > 0 ? (
+              <TransferOwnershipForm
+                workspaceId={active.workspaceId}
+                candidates={transferCandidates}
+              />
+            ) : (
+              <p className="text-sm text-muted">
+                Invite someone first: there is no other member to hand ownership to.
+              </p>
+            )}
+          </div>
+        </Card>
+      ) : null}
+
+      <Card>
+        <h2 className="text-lg font-semibold">Leave workspace</h2>
+        {leaveBlocked ? (
+          <Alert tone="info">
+            You are the only owner, so you cannot leave yet. Transfer ownership or make another
+            member an owner first{can.canDeleteWorkspace ? ', or delete the workspace' : ''}.
+          </Alert>
+        ) : (
+          <>
+            <p className="mb-4 mt-1 text-sm text-muted">
+              You lose access to everything in {active.name} straight away.
+            </p>
+            <LeaveWorkspaceButton workspaceId={active.workspaceId} workspaceName={active.name} />
+          </>
+        )}
+
+        {can.canDeleteWorkspace ? (
+          <div className="mt-8 border-t border-slate-200 pt-6">
+            <h2 className="text-lg font-semibold text-red-700">Delete workspace</h2>
+            <p className="mb-4 mt-1 text-sm text-muted">
+              Permanently deletes {active.name}, its memberships and open invitations for everyone.
+              This cannot be undone.
+            </p>
+            <DeleteWorkspaceForm workspaceId={active.workspaceId} workspaceName={details.name} />
+          </div>
+        ) : null}
+      </Card>
+    </div>
+  );
+}

@@ -3,8 +3,12 @@ import { AppError } from '@zuilt/errors';
 import { mapDbErrors, workspaceError } from './errors';
 import {
   type AcceptInvitationInput,
+  type ChangeMemberRoleInput,
   type CreateInvitationInput,
   type CreateWorkspaceInput,
+  type DeleteWorkspaceInput,
+  type RenameWorkspaceInput,
+  type TransferOwnershipInput,
   type WorkspaceRole,
 } from './schemas';
 import {
@@ -387,4 +391,187 @@ export async function skipCvOnboarding(sql: Sql, actor: UserActor): Promise<Acco
     });
   }
   return getAccountState(sql, actor);
+}
+
+// ---- M3: workspace management ------------------------------------------------
+
+export interface WorkspaceMember {
+  userId: string;
+  email: string | null;
+  displayName: string | null;
+  role: WorkspaceRole;
+  joinedAt: string;
+}
+
+export interface WorkspaceDetails {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const ROLE_RANK: Record<WorkspaceRole, number> = { owner: 0, admin: 1, member: 2 };
+
+/** Members of a workspace the caller belongs to (any role). Non-members -> NOT_FOUND. */
+export async function listMembers(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+): Promise<WorkspaceMember[]> {
+  await requireMembership(sql, actor, workspaceId);
+  const rows = await withUserContext(
+    sql,
+    actor,
+    (tx) =>
+      tx<
+        {
+          user_id: string;
+          email: string | null;
+          display_name: string | null;
+          role: WorkspaceRole;
+          joined_at: Date;
+        }[]
+      >`
+      select m.user_id, u.email::text as email, p.display_name, m.role, m.created_at as joined_at
+      from public.workspace_members m
+      left join public.users u on u.id = m.user_id
+      left join public.user_profiles p on p.user_id = m.user_id
+      where m.workspace_id = ${workspaceId}
+      order by m.created_at asc
+    `,
+  );
+  return rows
+    .map((r) => ({
+      userId: r.user_id,
+      email: r.email,
+      displayName: r.display_name,
+      role: r.role,
+      joinedAt: iso(r.joined_at)!,
+    }))
+    .sort((a, b) => ROLE_RANK[a.role] - ROLE_RANK[b.role]);
+}
+
+/** Workspace record (name, slug, timestamps) for a workspace the caller belongs to. */
+export async function getWorkspaceDetails(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+): Promise<WorkspaceDetails> {
+  await requireMembership(sql, actor, workspaceId);
+  const [row] = await withUserContext(
+    sql,
+    actor,
+    (tx) =>
+      tx<{ id: string; name: string; slug: string; created_at: Date; updated_at: Date }[]>`
+      select id, name, slug::text as slug, created_at, updated_at
+      from public.workspaces where id = ${workspaceId}
+    `,
+  );
+  if (!row) throw workspaceError('workspace_not_found');
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    createdAt: iso(row.created_at)!,
+    updatedAt: iso(row.updated_at)!,
+  };
+}
+
+export async function renameWorkspace(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  input: RenameWorkspaceInput,
+): Promise<WorkspaceDetails> {
+  await requireMembership(sql, actor, workspaceId, ['owner', 'admin']);
+  await mapDbErrors(
+    withUserContext(
+      sql,
+      actor,
+      (tx) => tx`select * from private.rename_workspace(${workspaceId}, ${input.name})`,
+    ),
+  );
+  return getWorkspaceDetails(sql, actor, workspaceId);
+}
+
+export async function deleteWorkspace(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  input: DeleteWorkspaceInput,
+): Promise<void> {
+  await requireMembership(sql, actor, workspaceId, ['owner']);
+  await mapDbErrors(
+    withUserContext(
+      sql,
+      actor,
+      (tx) => tx`select private.delete_workspace(${workspaceId}, ${input.confirmName})`,
+    ),
+  );
+}
+
+export async function changeMemberRole(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  userId: string,
+  input: ChangeMemberRoleInput,
+): Promise<WorkspaceMember> {
+  await requireMembership(sql, actor, workspaceId, ['owner', 'admin']);
+  await mapDbErrors(
+    withUserContext(
+      sql,
+      actor,
+      (tx) =>
+        tx`select private.change_workspace_member_role(${workspaceId}, ${userId}, ${input.role}::public.workspace_role)`,
+    ),
+  );
+  const member = (await listMembers(sql, actor, workspaceId)).find((m) => m.userId === userId);
+  if (!member) throw workspaceError('member_not_found');
+  return member;
+}
+
+export async function removeMember(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  userId: string,
+): Promise<void> {
+  await requireMembership(sql, actor, workspaceId, ['owner', 'admin']);
+  await mapDbErrors(
+    withUserContext(
+      sql,
+      actor,
+      (tx) => tx`select private.remove_workspace_member(${workspaceId}, ${userId})`,
+    ),
+  );
+}
+
+export async function leaveWorkspace(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+): Promise<void> {
+  await requireMembership(sql, actor, workspaceId);
+  await mapDbErrors(
+    withUserContext(sql, actor, (tx) => tx`select private.leave_workspace(${workspaceId})`),
+  );
+}
+
+export async function transferOwnership(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  input: TransferOwnershipInput,
+): Promise<WorkspaceMember[]> {
+  await requireMembership(sql, actor, workspaceId, ['owner']);
+  await mapDbErrors(
+    withUserContext(
+      sql,
+      actor,
+      (tx) => tx`select private.transfer_workspace_ownership(${workspaceId}, ${input.userId})`,
+    ),
+  );
+  return listMembers(sql, actor, workspaceId);
 }

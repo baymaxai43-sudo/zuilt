@@ -2,6 +2,73 @@
 
 Newest first. One entry per milestone (or significant change), listing exact files, migrations and tests.
 
+## 2026-12-25 — M3 Workspace Management
+
+**Inspected first:** spec §3.2, §4.1, §4.2, §4.7, §15, §16, §18 (M3), §19; `docs/*`; M1+M2 on `main`
+(6444ad6). A live ZUILT Supabase project now exists (`cjwzzcxmvfhkpirogrsb`), but no `DATABASE_URL`
+was provided, so nothing was migrated or run against it; no other Supabase project was touched.
+
+**Delivered**
+
+- Migration `20261225200000_workspace_management` (no new tables): `private.rename_workspace`,
+  `delete_workspace`, `change_workspace_member_role`, `remove_workspace_member`, `leave_workspace`,
+  `transfer_workspace_ownership` (granted to `authenticated`); internal `lock_workspace_for_change`
+  (row lock + membership/role check), `count_workspace_owners`; deferred constraint trigger
+  `workspace_members_keep_owner` (`private.enforce_workspace_has_owner`) so no workspace is ever left
+  without an owner; audit entries for rename, delete, role change, removal, leave, transfer.
+- `packages/workspaces`: `permissions.ts` (role matrix: `permissionsFor`, `roleChangeRefusal`,
+  `removalRefusal`, `leaveRefusal`, `assignableRoles`); schemas `switchWorkspaceInput`,
+  `renameWorkspaceInput`, `deleteWorkspaceInput`, `changeMemberRoleInput`, `transferOwnershipInput`,
+  `emptyInput`; services `listMembers`, `getWorkspaceDetails`, `renameWorkspace`, `deleteWorkspace`,
+  `changeMemberRole`, `removeMember`, `leaveWorkspace`, `transferOwnership`; seven new error reasons.
+- API (`lib/server/routes.ts` + route files): `POST /api/workspaces/active`, `PATCH|DELETE
+/api/workspaces/:id`, `GET /api/workspaces/:id/members`, `PATCH|DELETE
+/api/workspaces/:id/members/:userId`, `POST /api/workspaces/:id/leave`, `POST
+/api/workspaces/:id/transfer-ownership`; `GET /api/workspaces/:id` gained `details` and
+  `permissions` (additive). Leave/delete move or clear the active-workspace cookie.
+- UI: app shell with the workspace switcher at the top of the navigation and the full spec §4.2
+  navigation (`components/app-shell.tsx`, `components/workspace-switcher.tsx`, `lib/navigation.ts`,
+  `app/app/layout.tsx`); responsive sidebar (≥ lg) / top bar + drawer (tablet, mobile); honest
+  "coming in milestone Mx" pages for unbuilt sections (`app/app/[section]/page.tsx`, allow-listed);
+  `/app/settings` (rename, members with role/remove controls per the matrix, transfer ownership,
+  leave, delete with typed-name confirmation; `components/settings-forms.tsx`); `/app/workspaces/new`
+  (create from the switcher; `CreateWorkspaceForm` gained `afterCreate`); `Button` `danger` variant;
+  client `api()` supports `PATCH`.
+- `packages/config`: `CURRENT_MILESTONE = 'M3'`.
+- Local untracked `.env` with the live project URL only (anon key and `DATABASE_URL` not stored).
+- Docs: architecture (§2, §7.2, §11, §11a, §14), api, deferred, README.
+
+**Tests (Vitest), 160 total (+33):** errors 9, logger 9, config 12, ai 4, db 9 unit + 5 integration,
+worker 5, workspaces 13 unit + 22 RLS + 18 management integration, web 9 health + 22 units + 4
+navigation + 5 Supabase gateway + 8 M2 route + 6 M3 route integration. 59 run against Postgres when
+`TEST_DATABASE_URL` is set.
+
+M3 DB coverage: grants (new operations for `authenticated` only, internals for nobody, `anon` still
+only the invite preview); no direct writes; rename/delete by role (owner/admin/member/outsider →
+ok/403/404, also checked directly at the SQL layer); delete requires the exact name and removes all
+access; members listing isolated per workspace; admin vs owner powers; cross-workspace targets →
+`member_not_found` with no side effects; removed members lose access immediately (RLS on workspaces,
+members, co-member user rows); leave; last owner cannot leave/demote (also a sole member); the
+deferred trigger blocks ownerless states even for a superuser connection; user-account deletion is
+not blocked; **concurrent mutual demotion of two owners leaves exactly one owner**; transfer
+ownership (atomic, audited, self/already-owner refused); full caller × target × role matrix compared
+between `permissions.ts` and the database. Route coverage: 401 on all 8 new handlers; switching
+(member ok + cookie, outsider 404 + cookie untouched, strict body); rename 200/403/404, cross-site
+PATCH 403, unknown field 400; members list/role change/remove incl. 403/404/409 cases; leave moves
+the cookie to the next workspace or clears it; transfer then leave; delete 403/400/200.
+
+**Verified locally:** format, lint, typecheck, all tests against Postgres 17 (embedded), production
+build; migrations on a fresh database and re-run (idempotent); `next start` HTTP smoke against a
+local fake Supabase Auth server: shell renders all ten nav entries and the switcher, placeholder
+section shows its milestone, unknown section 404, create second workspace, switch, settings (owner
+vs member views), member cannot rename (403) or switch into a foreign workspace (404), cross-site
+PATCH refused, rename, promote, last-owner leave refused, transfer + leave, audit trail order,
+delete last workspace → `/app` redirects to onboarding; no server errors logged.
+
+**Issues found and fixed during M3:** none in the shipped code; the plan was adjusted to add the
+deferred owner-invariant trigger and the workspace row lock after considering concurrent demotions
+(covered by a dedicated test).
+
 ## 2026-12-25 — M2 Authentication and Workspace Creation
 
 **Inspected first:** spec §3, §5, §15, §16, §18 (M2), §19; `docs/*`; M1 code on `main` (3590fe0).

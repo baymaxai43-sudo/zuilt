@@ -2,7 +2,8 @@ import { AppError, type ErrorCode } from '@zuilt/errors';
 
 /**
  * Maps the error contract of the private.* SQL functions (SQLSTATE class "ZA", see
- * supabase/migrations/20261225100000_auth_workspaces.sql) to typed AppErrors.
+ * supabase/migrations/20261225100000_auth_workspaces.sql and
+ * 20261225200000_workspace_management.sql) to typed AppErrors.
  *
  * The SQL message is a stable machine reason (e.g. `invitation_expired`). Only
  * reasons in the allow-list below are surfaced to clients, as `details.reason`,
@@ -24,7 +25,14 @@ export type WorkspaceErrorReason =
   | 'invalid_invitation_role'
   | 'invalid_invitation_email'
   | 'invalid_invitation_token'
-  | 'invalid_invitation_expiry';
+  | 'invalid_invitation_expiry'
+  | 'member_not_found'
+  | 'last_owner'
+  | 'cannot_remove_self'
+  | 'already_owner'
+  | 'cannot_transfer_to_self'
+  | 'invalid_member_role'
+  | 'workspace_name_mismatch';
 
 const REASONS: Record<WorkspaceErrorReason, { code: ErrorCode; message: string }> = {
   not_authenticated: { code: 'UNAUTHENTICATED', message: 'Authentication is required.' },
@@ -57,6 +65,26 @@ const REASONS: Record<WorkspaceErrorReason, { code: ErrorCode; message: string }
   invalid_invitation_email: { code: 'VALIDATION_ERROR', message: 'Enter a valid email address.' },
   invalid_invitation_token: { code: 'VALIDATION_ERROR', message: 'The request is invalid.' },
   invalid_invitation_expiry: { code: 'VALIDATION_ERROR', message: 'The request is invalid.' },
+  member_not_found: {
+    code: 'NOT_FOUND',
+    message: 'That person is not a member of this workspace.',
+  },
+  last_owner: {
+    code: 'CONFLICT',
+    message:
+      'A workspace needs at least one owner. Make another member an owner first, or delete the workspace.',
+  },
+  cannot_remove_self: {
+    code: 'CONFLICT',
+    message: 'You cannot remove yourself. Leave the workspace instead.',
+  },
+  already_owner: { code: 'CONFLICT', message: 'That person is already an owner.' },
+  cannot_transfer_to_self: { code: 'CONFLICT', message: 'Choose another member.' },
+  invalid_member_role: { code: 'VALIDATION_ERROR', message: 'Choose owner, admin or member.' },
+  workspace_name_mismatch: {
+    code: 'VALIDATION_ERROR',
+    message: 'Type the workspace name exactly to confirm.',
+  },
 };
 
 export function workspaceError(reason: WorkspaceErrorReason, cause?: unknown): AppError {

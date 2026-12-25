@@ -9,7 +9,7 @@ import { Alert, Button, Field } from './ui';
 /** After creating or joining a workspace the onboarding router decides the next step. */
 const AFTER_JOIN = '/onboarding' as Route;
 
-export function CreateWorkspaceForm() {
+export function CreateWorkspaceForm({ afterCreate = AFTER_JOIN }: { afterCreate?: Route } = {}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
@@ -25,7 +25,7 @@ export function CreateWorkspaceForm() {
       setPending(false);
       return;
     }
-    router.replace(AFTER_JOIN);
+    router.replace(afterCreate);
     router.refresh();
   }
 

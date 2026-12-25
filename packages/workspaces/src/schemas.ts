@@ -46,4 +46,30 @@ export type CvStepInput = z.infer<typeof cvStepInput>;
 
 export const uuidParam = z.uuid({ error: 'Invalid id' });
 
+// ---- M3: workspace management ------------------------------------------------
+
+export const workspaceRoleSchema = z.enum(['owner', 'admin', 'member'], {
+  error: 'Role must be owner, admin or member',
+});
+
+export const switchWorkspaceInput = z.object({ workspaceId: z.uuid('Invalid workspace') }).strict();
+export type SwitchWorkspaceInput = z.infer<typeof switchWorkspaceInput>;
+
+export const renameWorkspaceInput = z.object({ name: workspaceNameSchema }).strict();
+export type RenameWorkspaceInput = z.infer<typeof renameWorkspaceInput>;
+
+export const deleteWorkspaceInput = z
+  .object({ confirmName: z.string({ error: 'Type the workspace name' }).max(200) })
+  .strict();
+export type DeleteWorkspaceInput = z.infer<typeof deleteWorkspaceInput>;
+
+export const changeMemberRoleInput = z.object({ role: workspaceRoleSchema }).strict();
+export type ChangeMemberRoleInput = z.infer<typeof changeMemberRoleInput>;
+
+export const transferOwnershipInput = z.object({ userId: z.uuid('Choose a member') }).strict();
+export type TransferOwnershipInput = z.infer<typeof transferOwnershipInput>;
+
+/** Body of action endpoints that take no input (`{}`); unknown fields are rejected. */
+export const emptyInput = z.object({}).strict();
+
 export type WorkspaceRole = 'owner' | 'admin' | 'member';

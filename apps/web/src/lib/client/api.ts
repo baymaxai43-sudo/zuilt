@@ -16,7 +16,7 @@ export type ApiResponse<T> = { ok: true; data: T } | ApiFailure;
 
 export async function api<T>(
   path: string,
-  init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown } = {},
+  init: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown } = {},
 ): Promise<ApiResponse<T>> {
   try {
     const res = await fetch(path, {

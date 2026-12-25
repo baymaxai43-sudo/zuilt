@@ -3,9 +3,11 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestone M2 (Authentication and Workspace Creation).**
-> Accounts (Supabase Auth), workspaces, invitations and the onboarding gate work. Profiles, CVs,
-> campaigns and the assistant arrive in later milestones (see [docs/deferred.md](docs/deferred.md)).
+> **Status: in development — Milestone M3 (Workspace Management).**
+> Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
+> workspace settings and member management (roles, removal, leave, ownership transfer, deletion)
+> work. Profiles, CVs, campaigns and the assistant arrive in later milestones (see
+> [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of showing data.
 
 ## Repository layout
 
