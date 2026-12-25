@@ -11,7 +11,7 @@ updated at every milestone. The product requirements live in the ZUILT scope spe
   (enforced by ESLint `no-restricted-imports`).
 - **Fail fast, fail safe.** Configuration is validated once at process start. Errors reaching clients
   are typed and generic; details stay in redacted server logs.
-- **Database is the authority.** Authorization will be enforced by Postgres Row Level Security plus
+- **Database is the authority.** Authorization is enforced by Postgres Row Level Security plus
   server-side checks, never by frontend filtering. A CI test fails if any `public` table lacks RLS.
 - **No fabricated data.** Nothing in the product shows sample data as if it were real.
 - **One AI provider, no silent fallback.** Gemini only, selected by configuration in one place.
@@ -22,15 +22,16 @@ pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/
 compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
 Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit            | Responsibility                                                            | Depends on                       |
-| --------------- | ------------------------------------------------------------------------- | -------------------------------- |
-| `@zuilt/errors` | `AppError` hierarchy, error codes → HTTP status, success/error envelopes  | —                                |
-| `@zuilt/logger` | JSON-lines logger, levels, child bindings, key- and value-based redaction | —                                |
-| `@zuilt/config` | zod env schema, `getServerEnv()`, public env, static app metadata         | errors, zod                      |
-| `@zuilt/db`     | Postgres client, readiness probe, migration runner + CLI                  | config, errors, logger, postgres |
-| `@zuilt/ai`     | `AiProvider` interface, `GeminiProvider` (stub), `getAiProvider(env)`     | config, errors                   |
-| `@zuilt/web`    | Next.js App Router UI and `/api/*` routes                                 | all packages                     |
-| `@zuilt/worker` | Background process: poll loop, job contracts, graceful shutdown           | config, db, errors, logger       |
+| Unit                | Responsibility                                                                                                 | Depends on                       |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                       | —                                |
+| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                      | —                                |
+| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                              | errors, zod                      |
+| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                       | config, errors, logger, postgres |
+| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (stub), `getAiProvider(env)`                                          | config, errors                   |
+| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state (RLS-scoped services), input schemas, invitation tokens | db, errors, zod                  |
+| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                           | all packages, `@supabase/ssr`    |
+| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                | config, db, errors, logger       |
 
 ## 3. Configuration
 
@@ -44,8 +45,11 @@ Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
   Gemini, API key, database) is rejected, so secrets cannot be shipped in the browser bundle.
 - Web: `src/instrumentation.ts` validates at server boot. Under `next start` an invalid environment
   logs a `fatal` line and exits with code 1. Worker and migrate CLI do the same.
-- Variables needed by later milestones (Supabase keys, `GEMINI_API_KEY`) are optional now and become
-  required by the milestone that uses them.
+- From M2, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are required in production.
+  `SUPABASE_SERVICE_ROLE_KEY` stays optional: no M2 code path uses it. `GEMINI_API_KEY` becomes
+  required in M6.
+- The proxy reads the Supabase variables at runtime through `loadPublicEnv(process.env)`, so they are
+  not inlined at build time; one build can be deployed to any environment.
 
 ## 4. API layer
 
@@ -57,9 +61,24 @@ All routes live under `apps/web/src/app/api` and are wrapped by `createApiRoute`
 3. converts any thrown value with `toErrorEnvelope` → `{ ok: false, error: { code, message, requestId, details? } }`,
 4. logs one structured line per request and sets `cache-control: no-store` and `x-request-id`.
 
-Unknown `/api/*` paths return the `NOT_FOUND` envelope (catch-all route). Authentication (M2),
-workspace authorization (M3) and rate limiting will be added as wrapper options so routes never
-re-implement them. Contracts are documented in [api.md](api.md).
+Since M2 the wrapper also:
+
+5. resolves dynamic route params (`ctx.params`) and gives the handler a request-scoped `CookieJar`
+   (`lib/http/cookies.ts`); cookies written by the handler (session, active workspace) are emitted as
+   `Set-Cookie` on success **and** error responses,
+6. refuses cross-site state-changing requests: for non-GET methods the `Origin` must be the request's
+   own origin or `APP_URL`, else `Sec-Fetch-Site` must not be `cross-site` (CSRF defence, together
+   with JSON-only bodies and `SameSite=Lax` cookies).
+
+`readJson(request, schema)` accepts only `application/json` bodies up to 16 KB and validates them with
+zod (`.strict()` schemas reject unknown fields).
+
+Route logic lives in factories (`lib/server/routes.ts`, `createRoutes(services)`); each `route.ts`
+binds a factory to `defaultServices` (`lib/server/services.ts`: logger, env, `sql()`, `auth(cookies)`).
+Tests bind the same factories to an in-memory auth gateway and a throwaway database. Every handler
+gets identity only from `requireUser(gateway)` (verified session) and calls `requireMembership` before
+touching workspace data. Unknown `/api/*` paths return the `NOT_FOUND` envelope (catch-all route).
+Rate limiting will be added as a wrapper option. Contracts are documented in [api.md](api.md).
 
 ## 5. Errors
 
@@ -95,14 +114,53 @@ Every field and message passes through `redact`:
   `private` schema (not exposed by the Data API) with `private.set_updated_at()` trigger function;
   default privileges that stop new `public` functions being executable by everyone. **No product tables
   yet** — each later milestone creates its own tables with RLS enabled in the same migration.
-- **RLS readiness:** policies from M2 will use Supabase's `auth.uid()` and the `anon`,
-  `authenticated`, `service_role` roles. For vanilla Postgres in CI, `supabase/ci/bootstrap.sql`
-  recreates those roles and `auth.jwt()/uid()/role()` (reading the `request.jwt.claims` GUC, like
-  Supabase), so policies can be tested by setting role + claims inside a transaction. The shim is
-  refused when `APP_ENV` is staging or production and must never be applied to a Supabase project.
-- **Planned request path (M2/M3):** user requests use a Supabase client carrying the user's JWT, so RLS
-  applies; the service-role/privileged connection is reserved for the worker and narrowly scoped admin
-  operations with explicit server-side authorization.
+- **CI shim:** for vanilla Postgres, `supabase/ci/bootstrap.sql` recreates the `anon`,
+  `authenticated`, `service_role` roles, a minimal `auth.users` (id, email, `email_confirmed_at`,
+  `raw_user_meta_data`) and `auth.jwt()/uid()/role()` reading the `request.jwt.claims` GUC exactly like
+  Supabase. The shim is refused when `APP_ENV` is staging or production and must never be applied to
+  a Supabase project. `@zuilt/db/testing` (`createTestDatabase`) creates a uniquely named throwaway
+  database per test suite, applies the shim and all migrations, and drops it afterwards.
+- **Request path (M2, implemented):** user requests run on the server's own Postgres connection inside
+  `withUserContext(sql, actor, fn)` (`packages/db/src/context.ts`): one transaction that sets
+  `request.jwt.claims` (`sub` = the verified Supabase user id, `role` = `authenticated`) and
+  `SET LOCAL ROLE authenticated`. This is what Supabase's Data API does per request, so `auth.uid()`
+  and every RLS policy apply unchanged. Both settings are transaction-local, so nothing leaks across
+  pooled connections (works with the transaction pooler). Anonymous reads use `withAnonContext`
+  (`anon` role). The connecting role must be allowed to `SET ROLE authenticated/anon` (true for
+  Supabase's `postgres` role; verified against the shim in CI, deferred against a live project).
+- **Why not PostgREST/supabase-js for data (decision change from M1's plan):** the same RLS policies
+  apply either way, but the direct path lets one request run several statements in one transaction
+  (invite acceptance, onboarding checks), keeps SQL typed in one service layer, and is fully testable
+  on CI Postgres. supabase-js is used for **Auth only**.
+
+### 7.1 M2 schema (`20261225100000_auth_workspaces.sql`)
+
+| Table                   | Purpose                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `users`                 | One row per `auth.users` row (id FK, email). Created/updated by triggers on `auth.users` |
+| `user_profiles`         | Display name, onboarding state (`onboarding_cv_status`, `onboarding_completed_at`)       |
+| `workspaces`            | Name (1–80 chars), unique slug (`name-xxxxxx`), creator                                  |
+| `workspace_members`     | PK (workspace, user), role enum `owner` / `admin` / `member`                             |
+| `workspace_invitations` | Email (citext), role (never owner), **sha256 token hash only**, expiry, accepted/revoked |
+| `audit_logs`            | Append-only events: workspace, actor, action (`workspace.created` …), target, metadata   |
+
+- One open invitation per (workspace, email) (partial unique index); re-inviting revokes the old one.
+- RLS is enabled on every table. API roles get **no write grants** on workspaces, memberships,
+  invitations or audit logs; the only write path is a `private.*` SECURITY DEFINER function that checks
+  `auth.uid()` and the caller's role. `user_profiles` allows the owner to update three columns only.
+- Read policies: own `users`/`user_profiles` rows plus co-members'; workspaces and members of
+  workspaces you belong to; invitations and audit logs of workspaces where you are owner/admin.
+  `token_hash` is excluded from the column grant, so no API role can read it.
+- `private` helpers (empty `search_path`): policy helpers `is_workspace_member`, `has_workspace_role`,
+  `shares_workspace_with` (SECURITY DEFINER to avoid RLS recursion); operations `create_workspace`,
+  `create_workspace_invitation`, `revoke_workspace_invitation`, `accept_workspace_invitation(_by_id)`,
+  `list_my_invitations`, `get_invitation_preview` (the only function `anon` may execute); internal
+  `require_user`, `current_confirmed_email`, `write_audit_log`, `accept_invitation_locked` (not
+  executable by API roles). Execute is revoked from `PUBLIC` on the whole schema and granted one by one.
+- Errors use SQLSTATE class `ZA` with a stable reason as the message (`ZA409 invitation_used`, …);
+  `@zuilt/workspaces` maps allow-listed reasons to typed `AppError`s with `details.reason`.
+- Email comparisons inside functions are explicit `lower(a::text) = lower(b::text)`: with an empty
+  `search_path` the citext operators are not visible (caught by an integration test).
 
 ## 8. Health
 
@@ -132,7 +190,40 @@ with expiry for crash recovery, idempotency keys with unique constraints, capped
 cancellation flags, per-step progress in `execution_steps`, and audit logging. This keeps the queue in
 Postgres (no extra infrastructure) and transactional with credit deductions (M11).
 
-## 11. Security baseline (M1)
+## 11. Authentication, sessions and workspaces (M2)
+
+**Supabase Auth via `@supabase/ssr`.** `lib/auth/supabase-gateway.ts` implements the `AuthGateway`
+interface (`getUser`, `signUp`, `signInWithPassword`, `signOut`, `exchangeCodeForSession`,
+`verifyEmailOtp`) with `createServerClient` and the request's `CookieJar`. Sessions are Supabase's
+chunked `sb-<project>-auth-token` cookies (`SameSite=Lax`), plus the no-store cache headers the library
+asks for. Only the anon key is used.
+
+- **Identity** is always `auth.getUser()` (validated by the Auth server), never the cookie contents.
+- **Proxy** (`src/proxy.ts`, Next 16's rename of middleware) refreshes the session on page requests
+  (`getClaims()`), writes refreshed cookies to the request and response, and redirects signed-out
+  visitors away from `/app*` and `/onboarding*`. It is a fast path only.
+- **Server-side checks:** `lib/server/viewer.ts` (`getViewer` cached per request, `requireSignedIn`,
+  `requireAppViewer`) is called by every protected page and the `/app` layout; API routes call
+  `requireUser` and `requireMembership`. The database re-checks everything via RLS.
+- **Email links:** `/auth/callback?code=` (PKCE) and `/auth/confirm?token_hash=&type=` set the session
+  and redirect to a sanitised `next` path; failures go to `/login?error=link_invalid`.
+- **Open redirects:** `safeNextPath` accepts only same-site paths (no `//`, `/\`, schemes, control
+  characters, `/api/*` or `/auth/*`).
+- **Onboarding gate** (spec §5): signed in → no workspace → `/onboarding/workspace` (create one, or
+  accept an invitation addressed to your confirmed email) → `/onboarding/cv` (CV upload arrives in M4;
+  the step can only be skipped and says so) → `/app`. `/onboarding` routes to the first open step.
+- **Invitations:** owners/admins create a link for an email + role (`admin`/`member`). The token is
+  32 random bytes (base64url); only sha256 is stored; the link is returned once (`inviteUrl`). Expiry
+  is 7 days (DB enforces 1 h – 30 days). Accepting requires the signed-in user's **confirmed** email
+  to equal the invited email (case-insensitive), the invitation to be open and unexpired; it is
+  single-use (same-user double submit is idempotent). New registrants follow `/invite/<token>` →
+  register/sign in with `next` back to the link → accept. Invitation emails are not sent yet (M10);
+  the inviter shares the link.
+- **Active workspace:** an httpOnly `zuilt_active_workspace` cookie remembers the last created/joined
+  workspace; it is honoured only if the user is still a member (checked under RLS). M3's switcher
+  writes the same cookie.
+
+## 12. Security baseline (M1)
 
 - No secrets in the repo: `.env*` ignored except `.env.example`; `pnpm check:secrets` runs in CI.
 - Secrets are server-only (env validation blocks `NEXT_PUBLIC_` secrets; `server-only` guards server
@@ -141,18 +232,25 @@ Postgres (no extra infrastructure) and transactional with credit deductions (M11
   policy); `x-powered-by` disabled.
 - API responses never include stack traces, driver errors or configuration values.
 
-## 12. CI
+## 13. CI
 
 `.github/workflows/ci.yml` (push to `main`, all pull requests): install (frozen lockfile) → secret scan
 → format check → lint → typecheck → migrations against a Postgres 16 service container (applied, then
 re-run to prove idempotency) → tests including DB integration tests → build → worker smoke (`--once`)
-→ web smoke (`next start`, `/api/health` must report `ok`).
+→ web smoke (`next start`, `/api/health` must report `ok`; M2: `/login` 200, `/app` redirects, `/api/me`
+answers `CONFIG_ERROR` because CI has no Supabase project). DB integration suites create and drop
+their own databases on the service container.
 
-## 13. Architectural decisions (M1)
+## 14. Architectural decisions (M1, M2)
 
-| Decision                                                            | Why                                                                                    | Impact                                                                                      |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Next.js route handlers as the backend for now, services in packages | Spec §17 allows it; keeps one deployable early                                         | Services are framework-free, so a dedicated backend can be extracted later without rewrites |
-| Own migration runner compatible with Supabase CLI history table     | CI can migrate a plain Postgres container without Docker-in-Docker or the Supabase CLI | Both tools can be used against the same database                                            |
-| Postgres-backed durable queue planned (M10)                         | Transactional with app data, no extra infra                                            | Revisit if throughput needs exceed Postgres                                                 |
-| Zero-dependency logger instead of pino                              | Small surface, redaction fully under test, runs in Next and worker alike               | Swappable behind the `Logger` interface                                                     |
+| Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Next.js route handlers as the backend for now, services in packages                                 | Spec §17 allows it; keeps one deployable early                                         | Services are framework-free, so a dedicated backend can be extracted later without rewrites     |
+| Own migration runner compatible with Supabase CLI history table                                     | CI can migrate a plain Postgres container without Docker-in-Docker or the Supabase CLI | Both tools can be used against the same database                                                |
+| Postgres-backed durable queue planned (M10)                                                         | Transactional with app data, no extra infra                                            | Revisit if throughput needs exceed Postgres                                                     |
+| Zero-dependency logger instead of pino                                                              | Small surface, redaction fully under test, runs in Next and worker alike               | Swappable behind the `Logger` interface                                                         |
+| M2: user data via direct Postgres under `SET LOCAL ROLE authenticated` + JWT claims (not PostgREST) | Same RLS as Supabase's Data API; multi-statement transactions; testable on CI Postgres | Connecting role must be able to `SET ROLE authenticated`; verify on the live project (deferred) |
+| M2: supabase-js only for Auth; service-role key unused                                              | Least privilege: nothing in M2 needs to bypass RLS                                     | Key stays optional until a milestone needs admin operations                                     |
+| M2: all writes to workspaces/members/invitations/audit via `private.*` functions                    | One audited, role-checked write path; no client-writable tenancy tables                | M3 member management adds functions the same way                                                |
+| M2: invitations bound to a confirmed email, token hash only                                         | A leaked link alone cannot add an unknown account; a DB leak reveals no usable tokens  | Invitee must sign in with the invited address                                                   |
+| M2: Next 16 `proxy.ts` for session refresh, checks repeated server-side                             | Proxy is optimisation only; pages, layouts and API routes enforce access themselves    | No security dependency on proxy matchers                                                        |

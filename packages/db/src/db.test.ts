@@ -90,3 +90,20 @@ describe('checkDatabase', () => {
     expect(result).toMatchObject({ status: 'up', migration: null });
   });
 });
+
+describe('withUserContext', () => {
+  it('refuses a non-UUID user id before touching the database', async () => {
+    const { withUserContext } = await import('./context');
+    const sql = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('must not be used');
+        },
+      },
+    ) as never;
+    await expect(
+      withUserContext(sql, { userId: "x'; drop table users; --" }, async () => 1),
+    ).rejects.toThrow(/must be a UUID/);
+  });
+});

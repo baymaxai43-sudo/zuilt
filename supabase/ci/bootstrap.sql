@@ -29,6 +29,10 @@ create table if not exists auth.users (
   email text,
   created_at timestamptz not null default now()
 );
+-- Columns of Supabase's auth.users that ZUILT migrations read (M2).
+alter table auth.users add column if not exists email_confirmed_at timestamptz;
+alter table auth.users add column if not exists raw_user_meta_data jsonb not null default '{}'::jsonb;
+alter table auth.users add column if not exists updated_at timestamptz not null default now();
 
 -- Same contract as Supabase: claims come from the `request.jwt.claims` GUC.
 create or replace function auth.jwt() returns jsonb

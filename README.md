@@ -3,9 +3,9 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestone M1 (Foundation and Architecture).**
-> There are no user-facing features yet. Accounts, workspaces, CVs, campaigns and the assistant arrive in
-> later milestones (see [docs/deferred.md](docs/deferred.md)).
+> **Status: in development — Milestone M2 (Authentication and Workspace Creation).**
+> Accounts (Supabase Auth), workspaces, invitations and the onboarding gate work. Profiles, CVs,
+> campaigns and the assistant arrive in later milestones (see [docs/deferred.md](docs/deferred.md)).
 
 ## Repository layout
 
@@ -19,6 +19,7 @@ packages/
   logger/     Structured JSON logger with secret redaction
   db/         Postgres client, health probe, Supabase-compatible migration runner
   ai/         Model provider abstraction (Gemini only, config-driven, no fallback)
+  workspaces/ Workspaces, memberships, invitations, onboarding (RLS-scoped services)
 supabase/
   migrations/ SQL migrations (Supabase CLI layout)
   ci/         Vanilla-Postgres shim for CI only (Supabase roles/auth stubs)
@@ -40,6 +41,11 @@ cp .env.example apps/web/.env.local   # fill in what you have; empty values are 
 pnpm dev                              # http://localhost:3000, health at /api/health
 pnpm dev:worker                       # worker skeleton (idles until M10)
 ```
+
+Sign-in needs a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and
+`DATABASE_URL` (the project's Postgres, `postgres` role), then run `pnpm db:migrate`. In the Supabase
+dashboard add `<APP_URL>/auth/callback` to the redirect URLs. Without Supabase variables the sign-in
+pages say that authentication is not configured.
 
 Without `DATABASE_URL` the app still starts and `/api/health` reports `degraded` with
 `database: not_configured`. With `APP_ENV=production`, missing/invalid configuration stops the

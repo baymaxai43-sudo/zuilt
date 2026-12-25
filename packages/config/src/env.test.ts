@@ -90,11 +90,21 @@ describe('loadServerEnv', () => {
     expect(error.expose).toBe(false);
   });
 
-  it('requires DATABASE_URL, TLS and https in production', () => {
+  const PROD_SUPABASE = {
+    NEXT_PUBLIC_SUPABASE_URL: 'https://project.example.test',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key-placeholder-for-tests',
+  };
+
+  it('requires DATABASE_URL, Supabase Auth, TLS and https in production', () => {
     const error = expectEnvError(() =>
       loadServerEnv({ APP_ENV: 'production', APP_URL: 'http://zuilt.example' }),
     );
-    expect(error.issues.map((i) => i.variable).sort()).toEqual(['APP_URL', 'DATABASE_URL']);
+    expect(error.issues.map((i) => i.variable).sort()).toEqual([
+      'APP_URL',
+      'DATABASE_URL',
+      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+      'NEXT_PUBLIC_SUPABASE_URL',
+    ]);
 
     const ssl = expectEnvError(() =>
       loadServerEnv({
@@ -102,6 +112,7 @@ describe('loadServerEnv', () => {
         APP_URL: 'https://zuilt.example',
         DATABASE_URL: FAKE_DB,
         DATABASE_SSL: 'disable',
+        ...PROD_SUPABASE,
       }),
     );
     expect(ssl.issues.map((i) => i.variable)).toEqual(['DATABASE_SSL']);
@@ -110,8 +121,11 @@ describe('loadServerEnv', () => {
       APP_ENV: 'production',
       APP_URL: 'https://zuilt.example',
       DATABASE_URL: FAKE_DB,
+      ...PROD_SUPABASE,
     });
     expect(ok.APP_ENV).toBe('production');
+    // The service-role key is not required: no M2 code path uses it.
+    expect(ok.SUPABASE_SERVICE_ROLE_KEY).toBeUndefined();
   });
 
   it('rejects secrets exposed through NEXT_PUBLIC_ variables', () => {

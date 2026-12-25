@@ -70,6 +70,8 @@ describe('GET /api/health (handler with injected deps)', () => {
           APP_ENV: 'production',
           APP_URL: 'https://zuilt.example',
           DATABASE_URL: 'postgres://u:p@h:5432/d',
+          NEXT_PUBLIC_SUPABASE_URL: 'https://project.example.test',
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key-placeholder-for-tests',
         }),
       probe: () => ({ ping: async () => {}, latestMigration: async () => null }),
     })(req());

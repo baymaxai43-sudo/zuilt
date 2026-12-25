@@ -67,7 +67,9 @@ export const serverEnvSchema = z
     DATABASE_POOL_MAX: int('DATABASE_POOL_MAX', 1, 100).default(5),
     HEALTH_DB_TIMEOUT_MS: int('HEALTH_DB_TIMEOUT_MS', 100, 30_000).default(2_000),
 
-    // Supabase project (used from M2: auth, storage, RLS-scoped clients).
+    // Supabase project. M2 uses the URL + anon key for Supabase Auth (required in
+    // production). The service-role key is server-only and unused until a milestone
+    // needs privileged admin operations.
     NEXT_PUBLIC_SUPABASE_URL: httpUrl('NEXT_PUBLIC_SUPABASE_URL').optional(),
     NEXT_PUBLIC_SUPABASE_ANON_KEY: z
       .string()
@@ -105,6 +107,17 @@ export const serverEnvSchema = z
           path: ['DATABASE_SSL'],
           message: 'DATABASE_SSL=disable is not allowed when APP_ENV=production',
         });
+      }
+      // M2: sign-in needs Supabase Auth. The service-role key stays optional: no M2
+      // code path uses it (least privilege), see docs/architecture.md.
+      for (const key of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY'] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `${key} is required when APP_ENV=production`,
+          });
+        }
       }
       if (env.APP_URL.startsWith('http://')) {
         ctx.addIssue({

@@ -74,6 +74,8 @@ jobs:
           pnpm db:migrate --ci-shim
           pnpm db:migrate
 
+      # DB integration suites (RLS, routes) each create and drop their own throwaway
+      # database on this server, so they never share rows.
       - name: Tests (unit + DB integration)
         env:
           TEST_DATABASE_URL: ${{ env.CI_DATABASE_URL }}
@@ -101,3 +103,7 @@ jobs:
           body="$(curl -sS http://localhost:3000/api/health)"
           echo "$body"
           echo "$body" | grep -q '"status":"ok"' || { cat web.log; exit 1; }
+          # M2: auth pages render; the signed-in app is gated server-side.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/login)" = 200 || { cat web.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app)" = 307 || { cat web.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/me)" = 500 || { cat web.log; exit 1; } # Supabase not configured in CI -> CONFIG_ERROR

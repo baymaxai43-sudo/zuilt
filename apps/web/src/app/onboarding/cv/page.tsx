@@ -1,0 +1,37 @@
+import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
+import { Brand, Card, PageShell } from '@/components/ui';
+import { SkipCvButton } from '@/components/workspace-forms';
+import { nextStepFor, requireSignedIn } from '@/lib/server/viewer';
+
+export const metadata: Metadata = { title: 'Your CV' };
+export const dynamic = 'force-dynamic';
+
+/**
+ * Onboarding step stub (spec §5 step 7). CV upload and extraction arrive with the
+ * CV Library in M4; until then the user can only skip, and is told so plainly.
+ */
+export default async function CvStep() {
+  const viewer = await requireSignedIn('/onboarding/cv');
+  if (viewer.account.needsWorkspace || !viewer.account.needsOnboarding) {
+    redirect(nextStepFor(viewer));
+  }
+
+  return (
+    <PageShell>
+      <Brand />
+      <Card>
+        <p className="text-sm font-medium text-muted">Workspace: {viewer.active?.name}</p>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight">Add your CV</h1>
+        <p className="mt-3 text-sm leading-relaxed text-muted">
+          ZUILT will read your CV to understand your experience and skills. CV upload is not
+          available yet in this version, so skip this step for now; you can add your CV later from
+          the CV Library.
+        </p>
+        <div className="mt-6">
+          <SkipCvButton />
+        </div>
+      </Card>
+    </PageShell>
+  );
+}
