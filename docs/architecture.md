@@ -22,16 +22,16 @@ pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/
 compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
 Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit                | Responsibility                                                                                                 | Depends on                       |
-| ------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                       | —                                |
-| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                      | —                                |
-| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                              | errors, zod                      |
-| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                       | config, errors, logger, postgres |
-| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (stub), `getAiProvider(env)`                                          | config, errors                   |
-| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state (RLS-scoped services), input schemas, invitation tokens | db, errors, zod                  |
-| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                           | all packages, `@supabase/ssr`    |
-| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                | config, db, errors, logger       |
+| Unit                | Responsibility                                                                                                                                                   | Depends on                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                         | —                                |
+| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                        | —                                |
+| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                | errors, zod                      |
+| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                         | config, errors, logger, postgres |
+| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (stub), `getAiProvider(env)`                                                                                            | config, errors                   |
+| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens | db, errors, zod                  |
+| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                             | all packages, `@supabase/ssr`    |
+| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                  | config, db, errors, logger       |
 
 ## 3. Configuration
 
@@ -162,6 +162,48 @@ Every field and message passes through `redact`:
 - Email comparisons inside functions are explicit `lower(a::text) = lower(b::text)`: with an empty
   `search_path` the citext operators are not visible (caught by an integration test).
 
+### 7.2 M3 schema (`20261225200000_workspace_management.sql`)
+
+No new tables: M3 adds write paths and an invariant on the M2 tables, which keep RLS and keep **no
+direct write grants** for API roles.
+
+- **Operations** (SECURITY DEFINER, empty `search_path`, granted to `authenticated` one by one):
+  `rename_workspace`, `delete_workspace` (owner, exact-name confirmation), `change_workspace_member_role`,
+  `remove_workspace_member`, `leave_workspace`, `transfer_workspace_ownership`.
+- **Internal helpers** (not executable by API roles): `lock_workspace_for_change(ws, allowed_roles)`
+  takes a `FOR UPDATE` lock on the workspace row, then checks membership (non-member → `ZA404
+workspace_not_found`) and role (`ZA403 forbidden`); `count_workspace_owners`.
+- **Concurrency:** every membership change locks the workspace row first, so two owners demoting each
+  other at once are serialised and the second sees one owner left (tested with concurrent calls).
+- **Owner invariant:** a deferred constraint trigger (`workspace_members_keep_owner` →
+  `private.enforce_workspace_has_owner`) refuses, at commit, any update/delete that leaves an existing
+  workspace with no owner (`ZA409 last_owner`) — even for privileged connections that bypass the
+  functions. It is skipped when the workspace itself is deleted, and when the membership disappears
+  because the user account was deleted (account deletion must not be blocked; see deferred.md).
+- **Audit:** `workspace.renamed` (from/to), `workspace.deleted` (written before the delete; its
+  `workspace_id` becomes NULL by the FK, the id stays in `target_id`), `workspace.member_role_changed`
+  (from/to/self, `via: transfer` when part of a transfer), `workspace.member_removed`,
+  `workspace.member_left`, `workspace.ownership_transferred`. No-op role changes write nothing.
+- The slug is a stable identifier and does not change on rename.
+
+**Role matrix** (DB-enforced; `packages/workspaces/src/permissions.ts` mirrors it for the UI and early
+403s, and an integration test checks both agree for every caller × target × role combination):
+
+| Action                                    | owner | admin            | member |
+| ----------------------------------------- | ----- | ---------------- | ------ |
+| View workspace, members                   | yes   | yes              | yes    |
+| Rename                                    | yes   | yes              | no     |
+| Invite / revoke invitations (M2)          | yes   | yes              | no     |
+| Change role of a member/admin             | yes   | yes (not owners) | no     |
+| Grant owner / change an owner's role      | yes   | no               | no     |
+| Remove a member/admin                     | yes   | yes              | no     |
+| Remove another owner                      | yes   | no               | no     |
+| Leave                                     | yes\* | yes              | yes    |
+| Transfer ownership (caller becomes admin) | yes   | no               | no     |
+| Delete workspace                          | yes   | no               | no     |
+
+\* not while they are the last owner. Several owners are allowed (co-owners).
+
 ## 8. Health
 
 `GET /api/health` = liveness + readiness. The probe runs `select 1` and reads the latest applied
@@ -219,9 +261,35 @@ asks for. Only the anon key is used.
   single-use (same-user double submit is idempotent). New registrants follow `/invite/<token>` →
   register/sign in with `next` back to the link → accept. Invitation emails are not sent yet (M10);
   the inviter shares the link.
-- **Active workspace:** an httpOnly `zuilt_active_workspace` cookie remembers the last created/joined
-  workspace; it is honoured only if the user is still a member (checked under RLS). M3's switcher
-  writes the same cookie.
+- **Active workspace:** an httpOnly `zuilt_active_workspace` cookie remembers the last created/joined/
+  switched-to workspace; it is honoured only if the user is still a member (checked under RLS),
+  otherwise the oldest membership is used.
+
+## 11a. Workspace management and app shell (M3)
+
+- **Switching** (`POST /api/workspaces/active`): membership is checked under RLS before the cookie is
+  written; a non-member gets 404 and the cookie is untouched. The client then calls `router.refresh()`
+  so every server component re-renders for the new workspace; no sign-out, and the user stays on the
+  same page. The cookie is per browser, so switching in one tab changes the workspace other tabs see
+  on their next navigation (documented limitation; URL-scoped workspaces can be added later without
+  changing the API).
+- **Leaving / deleting** moves the active cookie to the next remaining membership, or clears it, in
+  which case `/app` sends the user to `/onboarding/workspace` (spec §3.2: a workspace is required).
+- **App shell** (`components/app-shell.tsx`, client): the workspace switcher sits at the top of the
+  navigation (spec §4.1), followed by the spec §4.2 navigation (`lib/navigation.ts`). Desktop/laptop
+  (≥ `lg`): sticky sidebar. Tablet/mobile: a top bar with the current workspace and a menu button that
+  opens the same navigation in a modal drawer (Escape/backdrop close, body scroll locked).
+- **Switcher** (`components/workspace-switcher.tsx`): disclosure button showing the current workspace
+  and role; panel lists the user's workspaces (from memberships loaded under RLS), "+ Create
+  workspace" (`/app/workspaces/new`) and "Workspace settings" for owners/admins. Escape and outside
+  click close it; focus moves into the panel and back to the button.
+- **Unbuilt sections** (Agent, Campaigns, CV Library, Opportunities, Applications, Activity,
+  Integrations, Billing) resolve to `app/app/[section]/page.tsx`, an allow-listed page that names the
+  milestone that delivers it and shows no data. Unknown slugs are 404.
+- **Settings** (`/app/settings`): general (rename for owners/admins, read-only otherwise), members
+  (role select and remove only where the matrix allows), transfer ownership (owners), leave (disabled
+  with an explanation for the last owner), delete with typed-name confirmation (owners). The page
+  loads data as the user under RLS; the forms carry no authority (the API and DB re-check).
 
 ## 12. Security baseline (M1)
 
@@ -241,7 +309,7 @@ re-run to prove idempotency) → tests including DB integration tests → build 
 answers `CONFIG_ERROR` because CI has no Supabase project). DB integration suites create and drop
 their own databases on the service container.
 
-## 14. Architectural decisions (M1, M2)
+## 14. Architectural decisions (M1, M2, M3)
 
 | Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -254,3 +322,6 @@ their own databases on the service container.
 | M2: all writes to workspaces/members/invitations/audit via `private.*` functions                    | One audited, role-checked write path; no client-writable tenancy tables                | M3 member management adds functions the same way                                                |
 | M2: invitations bound to a confirmed email, token hash only                                         | A leaked link alone cannot add an unknown account; a DB leak reveals no usable tokens  | Invitee must sign in with the invited address                                                   |
 | M2: Next 16 `proxy.ts` for session refresh, checks repeated server-side                             | Proxy is optimisation only; pages, layouts and API routes enforce access themselves    | No security dependency on proxy matchers                                                        |
+| M3: active workspace stays a membership-checked cookie (not a URL segment)                          | Keeps M2's contract; switching needs no route changes; every read re-checks membership | One active workspace per browser, not per tab                                                   |
+| M3: last-owner rule enforced three times: function check, workspace row lock, deferred trigger      | Business rule must hold under concurrency and for privileged writes                    | Account deletion of a last owner is allowed and leaves the workspace ownerless (deferred.md)    |
+| M3: admins manage admins and members; only owners manage owners; co-owners allowed                  | Spec gives roles but no matrix; this is the least-surprising split                     | Matrix documented in §7.2; changing it means a migration plus the permission module             |

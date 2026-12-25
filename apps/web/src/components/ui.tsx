@@ -66,12 +66,15 @@ export function Button({
   variant = 'primary',
   className = '',
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+}) {
   const styles = {
     primary: 'bg-brand text-white hover:bg-indigo-700 disabled:bg-indigo-300',
     secondary:
       'border border-slate-300 bg-white text-ink hover:bg-slate-50 disabled:text-slate-400',
     ghost: 'text-muted hover:text-ink disabled:text-slate-300',
+    danger: 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300',
   }[variant];
   return (
     <button

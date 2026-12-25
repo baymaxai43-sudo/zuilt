@@ -1,8 +1,24 @@
 import { z } from 'zod';
+import type { ServerEnv } from '@zuilt/config';
 import { NotFoundError } from '@zuilt/errors';
 import {
   acceptInvitation,
   acceptInvitationInput,
+  changeMemberRole,
+  changeMemberRoleInput,
+  deleteWorkspace,
+  deleteWorkspaceInput,
+  emptyInput,
+  getWorkspaceDetails,
+  leaveWorkspace,
+  listMembers,
+  permissionsFor,
+  removeMember,
+  renameWorkspace,
+  renameWorkspaceInput,
+  switchWorkspaceInput,
+  transferOwnership,
+  transferOwnershipInput,
   createInvitation,
   createInvitationInput,
   createWorkspace,
@@ -18,6 +34,7 @@ import {
   revokeInvitation,
   skipCvOnboarding,
   uuidParam,
+  type Membership,
 } from '@zuilt/workspaces';
 import { createApiRoute, readJson, type ApiContext, type RouteParams } from '@/lib/api/handler';
 import { safeNextPath } from '@/lib/auth/redirects';
@@ -74,6 +91,24 @@ function idParam(value: string | string[] | undefined): string {
 
 function invitationUrl(appUrl: string, token: string): string {
   return new URL(`/invite/${token}`, appUrl).toString();
+}
+
+/**
+ * After leaving or deleting a workspace: if it was the active one, move the
+ * active-workspace cookie to the next remaining membership (or clear it).
+ */
+function switchAway(
+  ctx: ApiContext<RouteParams>,
+  remaining: Membership[],
+  goneWorkspaceId: string,
+  env: ServerEnv,
+): { activeWorkspaceId: string | null } {
+  const preferred = ctx.cookies.get(ACTIVE_WORKSPACE_COOKIE);
+  const keep = preferred && preferred !== goneWorkspaceId ? preferred : undefined;
+  const next = resolveActiveWorkspace(remaining, keep);
+  if (next) setActiveWorkspaceCookie(ctx.cookies, next.workspaceId, env);
+  else clearActiveWorkspaceCookie(ctx.cookies);
+  return { activeWorkspaceId: next?.workspaceId ?? null };
 }
 
 export function createRoutes(services: WebServices) {
@@ -170,8 +205,102 @@ export function createRoutes(services: WebServices) {
     getWorkspace: route<unknown, { workspaceId: string }>(async (ctx) => {
       const { actor } = await authed(ctx);
       const workspaceId = idParam(ctx.params.workspaceId);
+      const sql = services.sql();
+      const workspace = await requireMembership(sql, actor, workspaceId);
+      const details = await getWorkspaceDetails(sql, actor, workspaceId);
+      return {
+        data: {
+          workspace,
+          details: { createdAt: details.createdAt, updatedAt: details.updatedAt },
+          permissions: permissionsFor(workspace.role),
+        },
+      };
+    }),
+
+    // ---- Workspace management (M3) ---------------------------------------------
+    switchWorkspace: route(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const { workspaceId } = await readJson(ctx.request, switchWorkspaceInput);
+      // Membership is checked under RLS; a non-member gets 404 and the cookie is untouched.
       const workspace = await requireMembership(services.sql(), actor, workspaceId);
-      return { data: { workspace } };
+      setActiveWorkspaceCookie(ctx.cookies, workspace.workspaceId, services.env());
+      return { data: { workspace, activeWorkspaceId: workspace.workspaceId } };
+    }),
+
+    updateWorkspace: route<unknown, { workspaceId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      const sql = services.sql();
+      await requireMembership(sql, actor, workspaceId, ['owner', 'admin']);
+      const input = await readJson(ctx.request, renameWorkspaceInput);
+      const details = await renameWorkspace(sql, actor, workspaceId, input);
+      ctx.logger.info('workspace renamed', { workspaceId });
+      return { data: { workspace: await requireMembership(sql, actor, workspaceId), details } };
+    }),
+
+    deleteWorkspace: route<unknown, { workspaceId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      const sql = services.sql();
+      await requireMembership(sql, actor, workspaceId, ['owner']);
+      const input = await readJson(ctx.request, deleteWorkspaceInput);
+      await deleteWorkspace(sql, actor, workspaceId, input);
+      ctx.logger.info('workspace deleted', { workspaceId });
+      const remaining = await listMemberships(sql, actor);
+      return {
+        data: { deleted: true, ...switchAway(ctx, remaining, workspaceId, services.env()) },
+      };
+    }),
+
+    listMembers: route<unknown, { workspaceId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      // listMembers runs requireMembership (any role) first.
+      return { data: { members: await listMembers(services.sql(), actor, workspaceId) } };
+    }),
+
+    updateMember: route<unknown, { workspaceId: string; userId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      const userId = idParam(ctx.params.userId);
+      const sql = services.sql();
+      await requireMembership(sql, actor, workspaceId, ['owner', 'admin']);
+      const input = await readJson(ctx.request, changeMemberRoleInput);
+      const member = await changeMemberRole(sql, actor, workspaceId, userId, input);
+      ctx.logger.info('member role changed', { workspaceId, userId, role: member.role });
+      return { data: { member } };
+    }),
+
+    removeMember: route<unknown, { workspaceId: string; userId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      const userId = idParam(ctx.params.userId);
+      await removeMember(services.sql(), actor, workspaceId, userId);
+      ctx.logger.info('member removed', { workspaceId, userId });
+      return { data: { removed: true } };
+    }),
+
+    leaveWorkspace: route<unknown, { workspaceId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      const sql = services.sql();
+      await requireMembership(sql, actor, workspaceId);
+      await readJson(ctx.request, emptyInput);
+      await leaveWorkspace(sql, actor, workspaceId);
+      ctx.logger.info('member left workspace', { workspaceId });
+      const remaining = await listMemberships(sql, actor);
+      return { data: { left: true, ...switchAway(ctx, remaining, workspaceId, services.env()) } };
+    }),
+
+    transferOwnership: route<unknown, { workspaceId: string }>(async (ctx) => {
+      const { actor } = await authed(ctx);
+      const workspaceId = idParam(ctx.params.workspaceId);
+      const sql = services.sql();
+      await requireMembership(sql, actor, workspaceId, ['owner']);
+      const input = await readJson(ctx.request, transferOwnershipInput);
+      const members = await transferOwnership(sql, actor, workspaceId, input);
+      ctx.logger.info('workspace ownership transferred', { workspaceId, to: input.userId });
+      return { data: { members } };
     }),
 
     listInvitations: route<unknown, { workspaceId: string }>(async (ctx) => {

@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { isActiveNavItem, isSectionSlug, NAV_ITEMS, UPCOMING_SECTIONS } from './navigation';
+
+describe('main navigation (spec §4.2)', () => {
+  it('lists the spec sections in order', () => {
+    expect(NAV_ITEMS.map((i) => i.label)).toEqual([
+      'Overview',
+      'Agent',
+      'Campaigns',
+      'CV Library',
+      'Opportunities',
+      'Applications',
+      'Activity',
+      'Integrations',
+      'Billing',
+      'Workspace Settings',
+    ]);
+  });
+
+  it('marks only built sections as available, and every unbuilt one has a placeholder', () => {
+    const unbuilt = NAV_ITEMS.filter((i) => !i.available);
+    expect(unbuilt.map((i) => i.href)).toEqual(
+      Object.keys(UPCOMING_SECTIONS).map((slug) => `/app/${slug}`),
+    );
+    for (const section of Object.values(UPCOMING_SECTIONS)) {
+      expect(section.milestone).toMatch(/^M\d+$/);
+      expect(section.summary.length).toBeGreaterThan(20);
+    }
+  });
+
+  it('accepts known section slugs only', () => {
+    expect(isSectionSlug('cv-library')).toBe(true);
+    for (const bad of ['settings', 'invite', 'constructor', '__proto__', 'toString', '']) {
+      expect(isSectionSlug(bad)).toBe(false);
+    }
+  });
+
+  it('highlights the current item', () => {
+    const overview = NAV_ITEMS[0]!;
+    const settings = NAV_ITEMS.at(-1)!;
+    const campaigns = NAV_ITEMS[2]!;
+    expect(isActiveNavItem(overview, '/app')).toBe(true);
+    expect(isActiveNavItem(overview, '/app/settings')).toBe(false);
+    expect(isActiveNavItem(settings, '/app/settings')).toBe(true);
+    expect(isActiveNavItem(settings, '/app/invite')).toBe(true);
+    expect(isActiveNavItem(campaigns, '/app/campaigns/123')).toBe(true);
+    expect(isActiveNavItem(campaigns, '/app/campaignsx')).toBe(false);
+  });
+});

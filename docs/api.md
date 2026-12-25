@@ -71,7 +71,7 @@ Example (development, no database configured):
     "status": "degraded",
     "service": "zuilt-web",
     "version": "0.1.0",
-    "milestone": "M2",
+    "milestone": "M3",
     "environment": "development",
     "time": "2026-12-25T13:52:00.000Z",
     "uptimeSeconds": 6,
@@ -100,7 +100,7 @@ while the process serves requests.
 - **Session:** Supabase Auth cookies (`sb-<project>-auth-token*`, `SameSite=Lax`), set by
   `/api/auth/login`, `/api/auth/register` (when no email confirmation is needed) and the email-link
   handlers. Routes marked **auth** answer `401 UNAUTHENTICATED` without a valid session.
-- **Writes** (`POST`/`DELETE`) must be same-origin (`Origin` = app origin or `APP_URL`, or
+- **Writes** (`POST`/`PATCH`/`DELETE`) must be same-origin (`Origin` = app origin or `APP_URL`, or
   `Sec-Fetch-Site` not `cross-site`), else `403 FORBIDDEN`. Bodies must be `application/json`
   (≤ 16 KB), else `400 BAD_REQUEST`. Unknown fields → `400 VALIDATION_ERROR`.
 - **Workspace routes** check membership server-side first. Not a member, unknown id or malformed id →
@@ -108,7 +108,9 @@ while the process serves requests.
 - **Domain errors** carry `details.reason`: `not_authenticated`, `forbidden`, `email_not_confirmed`,
   `invitation_email_mismatch` (403); `workspace_not_found`, `invitation_not_found` (404);
   `already_member`, `invitation_used`, `invitation_revoked`, `invitation_expired`, `workspace_required`
-  (409); `invalid_*` (400). Auth errors: `invalid_credentials` (401), `email_not_confirmed` (403),
+  (409); `invalid_*` (400). M3 adds `member_not_found` (404), `last_owner`, `cannot_remove_self`,
+  `already_owner`, `cannot_transfer_to_self` (409), `invalid_member_role`, `workspace_name_mismatch`
+  (400). Auth errors: `invalid_credentials` (401), `email_not_confirmed` (403),
   `user_already_exists` (409), `weak_password` (400), `rate_limited` (429), `link_invalid` (400).
 - `Membership` = `{ workspaceId, name, slug, role: "owner"|"admin"|"member", joinedAt }`.
 
@@ -157,7 +159,61 @@ active (httpOnly cookie). `201 { workspace: Membership }`.
 
 ### `GET /api/workspaces/:workspaceId` — auth, member
 
-`200 { workspace: Membership }` (the caller's membership).
+`200 { workspace: Membership, details: { createdAt, updatedAt }, permissions }` — `workspace` is the
+caller's membership (unchanged from M2); `details` and `permissions` were added in M3 (additive).
+`permissions` = `{ canEditSettings, canInvite, canManageMembers, canManageOwners,
+canTransferOwnership, canDeleteWorkspace }` for the caller's role (informational; every action is
+re-checked server-side).
+
+### `POST /api/workspaces/active` — auth, member
+
+Switch the active workspace. Body `{ workspaceId }`. Membership is checked first; a non-member or
+unknown id → `404` and the cookie is not changed. `200 { workspace: Membership, activeWorkspaceId }`
+and the httpOnly `zuilt_active_workspace` cookie.
+
+### `PATCH /api/workspaces/:workspaceId` — auth, owner/admin
+
+Rename. Body `{ name }` (whitespace collapsed, 1–80 chars). The slug does not change.
+`200 { workspace: Membership, details: { id, name, slug, createdAt, updatedAt } }`. Member → `403`;
+non-member → `404`. Audited as `workspace.renamed`.
+
+### `DELETE /api/workspaces/:workspaceId` — auth, owner
+
+Body `{ confirmName }`, which must equal the current name exactly (else `400
+workspace_name_mismatch`). Deletes the workspace with its memberships and invitations for everyone.
+`200 { deleted: true, activeWorkspaceId }` — the active cookie moves to the caller's next workspace
+or is cleared (`null`). Admin/member → `403`. Audited as `workspace.deleted`.
+
+### `GET /api/workspaces/:workspaceId/members` — auth, member
+
+`200 { members: [{ userId, email, displayName, role, joinedAt }] }`, owners first, then admins, then
+members, each in join order.
+
+### `PATCH /api/workspaces/:workspaceId/members/:userId` — auth, owner/admin
+
+Body `{ role: "owner" | "admin" | "member" }`. Admins may set `admin`/`member` on non-owners
+(including themselves); only owners may grant `owner` or change an owner's role. Demoting the last
+owner → `409 last_owner`. Target not in this workspace (or malformed id) → `404`. Unchanged role is a
+no-op. `200 { member }`. Audited as `workspace.member_role_changed`.
+
+### `DELETE /api/workspaces/:workspaceId/members/:userId` — auth, owner/admin
+
+Remove someone else (yourself → `409 cannot_remove_self`; use leave). Admins cannot remove owners
+(`403`). `200 { removed: true }`; the person loses access immediately. Audited as
+`workspace.member_removed`.
+
+### `POST /api/workspaces/:workspaceId/leave` — auth, member
+
+Body `{}`. The last owner → `409 last_owner` (transfer ownership, add an owner, or delete the
+workspace). `200 { left: true, activeWorkspaceId }` — the active cookie moves to the next
+workspace or is cleared. Audited as `workspace.member_left`.
+
+### `POST /api/workspaces/:workspaceId/transfer-ownership` — auth, owner
+
+Body `{ userId }` of another member who is not already an owner (`409 already_owner`; yourself →
+`409 cannot_transfer_to_self`). In one transaction the target becomes `owner` and the caller
+`admin`. `200 { members }`. Audited as `workspace.ownership_transferred` plus two
+`workspace.member_role_changed` entries.
 
 ### `GET /api/workspaces/:workspaceId/invitations` — auth, owner/admin
 

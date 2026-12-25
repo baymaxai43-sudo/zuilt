@@ -4,8 +4,15 @@ import {
   acceptInvitationInput,
   createInvitationInput,
   createWorkspaceInput,
+  changeMemberRoleInput,
   cvStepInput,
+  deleteWorkspaceInput,
+  emptyInput,
+  renameWorkspaceInput,
+  switchWorkspaceInput,
+  transferOwnershipInput,
 } from './schemas';
+import { assignableRoles, permissionsFor, removalRefusal, roleChangeRefusal } from './permissions';
 import { fromDatabaseError, mapDbErrors, workspaceError } from './errors';
 import {
   generateInvitationToken,
@@ -99,5 +106,93 @@ describe('database error mapping', () => {
     const plain = new Error('x');
     await expect(mapDbErrors(Promise.reject(plain))).rejects.toBe(plain);
     expect(workspaceError('forbidden').httpStatus).toBe(403);
+  });
+});
+
+describe('M3 permissions', () => {
+  it('derives capabilities from the role', () => {
+    expect(permissionsFor('owner')).toEqual({
+      canEditSettings: true,
+      canInvite: true,
+      canManageMembers: true,
+      canManageOwners: true,
+      canTransferOwnership: true,
+      canDeleteWorkspace: true,
+    });
+    expect(permissionsFor('admin')).toMatchObject({
+      canEditSettings: true,
+      canManageMembers: true,
+      canManageOwners: false,
+      canTransferOwnership: false,
+      canDeleteWorkspace: false,
+    });
+    expect(Object.values(permissionsFor('member')).every((v) => v === false)).toBe(true);
+  });
+
+  it('role-change rules', () => {
+    expect(
+      roleChangeRefusal({ caller: 'member', target: 'member', next: 'admin', ownerCount: 1 }),
+    ).toBe('forbidden');
+    expect(
+      roleChangeRefusal({ caller: 'admin', target: 'member', next: 'admin', ownerCount: 1 }),
+    ).toBeNull();
+    expect(
+      roleChangeRefusal({ caller: 'admin', target: 'member', next: 'owner', ownerCount: 1 }),
+    ).toBe('forbidden');
+    expect(
+      roleChangeRefusal({ caller: 'admin', target: 'owner', next: 'admin', ownerCount: 2 }),
+    ).toBe('forbidden');
+    expect(
+      roleChangeRefusal({ caller: 'owner', target: 'owner', next: 'admin', ownerCount: 1 }),
+    ).toBe('last_owner');
+    expect(
+      roleChangeRefusal({ caller: 'owner', target: 'owner', next: 'admin', ownerCount: 2 }),
+    ).toBeNull();
+    expect(
+      roleChangeRefusal({ caller: 'owner', target: 'owner', next: 'owner', ownerCount: 1 }),
+    ).toBeNull();
+  });
+
+  it('removal rules and assignable roles', () => {
+    expect(removalRefusal({ caller: 'owner', target: 'owner', isSelf: true, ownerCount: 2 })).toBe(
+      'cannot_remove_self',
+    );
+    expect(removalRefusal({ caller: 'admin', target: 'owner', isSelf: false, ownerCount: 2 })).toBe(
+      'forbidden',
+    );
+    expect(
+      removalRefusal({ caller: 'admin', target: 'admin', isSelf: false, ownerCount: 1 }),
+    ).toBeNull();
+    expect(
+      removalRefusal({ caller: 'member', target: 'member', isSelf: false, ownerCount: 1 }),
+    ).toBe('forbidden');
+    expect(assignableRoles('owner', 'owner')).toEqual(['owner', 'admin', 'member']);
+    expect(assignableRoles('admin', 'member')).toEqual(['admin', 'member']);
+    expect(assignableRoles('admin', 'owner')).toEqual([]);
+    expect(assignableRoles('member', 'member')).toEqual([]);
+  });
+});
+
+describe('M3 input schemas', () => {
+  it('accepts valid inputs and rejects unknown fields', () => {
+    expect(renameWorkspaceInput.parse({ name: '  New   name ' })).toEqual({ name: 'New name' });
+    expect(renameWorkspaceInput.safeParse({ name: 'x', slug: 'y' }).success).toBe(false);
+    expect(changeMemberRoleInput.parse({ role: 'owner' })).toEqual({ role: 'owner' });
+    expect(changeMemberRoleInput.safeParse({ role: 'superuser' }).success).toBe(false);
+    expect(transferOwnershipInput.safeParse({ userId: 'not-a-uuid' }).success).toBe(false);
+    expect(switchWorkspaceInput.safeParse({ workspaceId: crypto.randomUUID() }).success).toBe(true);
+    expect(deleteWorkspaceInput.safeParse({}).success).toBe(false);
+    expect(emptyInput.safeParse({}).success).toBe(true);
+    expect(emptyInput.safeParse({ force: true }).success).toBe(false);
+  });
+
+  it('maps the new database reasons to typed errors', () => {
+    expect(fromDatabaseError({ code: 'ZA409', message: 'last_owner' })).toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'last_owner' },
+    });
+    expect(fromDatabaseError({ code: 'ZA404', message: 'member_not_found' })).toMatchObject({
+      code: 'NOT_FOUND',
+    });
   });
 });

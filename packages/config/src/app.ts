@@ -7,4 +7,4 @@ export const APP_DESCRIPTION =
 export const APP_VERSION = '0.1.0';
 
 /** Milestone currently delivered on this branch. Purely informational. */
-export const CURRENT_MILESTONE = 'M2';
+export const CURRENT_MILESTONE = 'M3';
