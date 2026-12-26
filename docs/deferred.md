@@ -18,6 +18,9 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 | Live Firecrawl `/v1/scrape` call and robots.txt fetch from the deployment network                                                                                                                                                           | No `FIRECRAWL_API_KEY`; adapter tested with an injected `fetch`, pipeline with a test adapter and a local robots server                                                                                 | When a key is provided                                                                                |
 | Browser test of the CV upload UI (file picker, progress, new version, review queue, portfolio panel) at desktop/tablet/mobile widths                                                                                                        | No headless browser in the sandbox; verified by API-level `next start` smoke and rendered-HTML checks                                                                                                   | Playwright in CI (M12 at the latest)                                                                  |
 | Browser/visual tests of the app shell at desktop, tablet and mobile widths (drawer, dropdown keyboard behaviour)                                                                                                                            | No headless browser available in the build sandbox; layouts use Tailwind breakpoints and were verified by rendered-HTML checks only                                                                     | Add Playwright to CI (M12 at the latest)                                                              |
+| M5 migration on the live project (`cjwzzcxmvfhkpirogrsb`): new tables, re-created M4 fact functions (grants kept), trigger, check constraints using `private.valid_label_list`/`valid_host_list`                                            | No `DATABASE_URL`; verified on Postgres 17 locally (fresh DB + re-run) and Postgres 16 in CI                                                                                                            | With `DATABASE_URL`: `pnpm db:migrate` (M1–M5 in order)                                               |
+| Signed-in render smoke of `/app/campaigns`, `/app/campaigns/new`, `/app/campaigns/[id]` (forms, CV picker, automation copy, lifecycle) and browser tests at desktop/tablet/mobile widths                                                    | No headless browser and no live Auth; pages are type-checked and built, every API they call is covered by route tests, and signed-out gating is smoke-tested (CI + local `next start`)                  | Playwright in CI (M12 at the latest), or with the live project                                        |
+| Enforcement of the campaign automation permission (approval before external actions, daily cap counted transactionally, destination allow-list, approval/auto-authorisation records)                                                        | Nothing sends or submits before M9/M10; M5 records the mode and ships the unit-tested decision helper `campaignRequiresApproval`                                                                        | M9 (approvals) / M10 (execution engine) — see architecture §11c                                       |
 | RLS through PostgREST with a real user JWT (supabase-js data calls)                                                                                                                                                                         | App does not use the Data API for these tables; tested via `SET ROLE` + claims, which is the same mechanism                                                                                             | With the live project (one smoke query per table)                                                     |
 | Supabase Auth rate limits when sign-in runs server-side (all requests share the server IP)                                                                                                                                                  | Needs a live project to observe                                                                                                                                                                         | Same; see Known gaps                                                                                  |
 | Deployed environment smoke test (hosting provider)                                                                                                                                                                                          | No hosting target chosen/configured                                                                                                                                                                     | When a deployment target is set up                                                                    |
@@ -37,10 +40,18 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   (they report `text_empty`); legacy `.doc`, `.odt`, `.rtf`; crawling more than one page per
   portfolio link; background execution of extraction (runs in the request until the M10 worker);
   a cleanup job for orphaned storage objects (left only when file removal fails after a CV delete;
-  they are unreachable and logged); campaign association of CVs and campaign-scoped facts (M5, see the
+  they are unreachable and logged); campaign association of CVs and campaign-scoped facts (delivered in M5, see the
   hook in architecture §11b); expiry/review reminders driven by `review_after` (column exists, no
   policy yet); conversational onboarding (M6).
-- **M5** Campaigns and campaign-scoped context.
+- **M5 (delivered, see implementation log).** Not in M5 by design: opportunity / application /
+  execution counters on campaign cards (shown as "not tracked yet" until M7–M9); acting on execution
+  settings (`discoveryFrequency` is stored, discovery is M8); **enforcing the automation permission**
+  (M9/M10 must call `campaignRequiresApproval`, count external actions per day transactionally,
+  re-check the mode inside the execution transaction and store the authorisation with each action);
+  delete/archive checks for running executions (M7/M10); pinning a specific CV version to a campaign
+  (campaigns use the current version; M9 applications record the version used); agent-written
+  campaign context (`source = 'agent'` is allowed by the schema, written from M6); review reminders
+  driven by `review_after`; campaign templates/duplication.
 - **M6** Assistant chat, context engine, clarification questions, real Gemini integration
   (`GEMINI_API_KEY` required when AI features are enabled).
 - **M7** Orchestrator and specialist registry.
@@ -63,6 +74,15 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   grounding; it is still only an unverified suggestion shown with its evidence quote for review.
 - **M4:** Firecrawl fetches pages from its own network: our SSRF policy is enforced on the URL we send,
   on robots.txt (our client) and on the final URL Firecrawl reports, not on Firecrawl's internal hops.
+
+- **M5:** campaign automation set to `limited`/`full` by an owner/admin stays in place if that person
+  later loses the role; M9/M10 should decide whether to require re-confirmation (the setter and time
+  are recorded and audited).
+- **M5:** "any destination" (empty allow-list) in limited mode is permitted by design but still bounded
+  by the daily cap and allowed action types; the UI says so.
+- **M5:** campaign create/edit/status/automation endpoints are not rate limited (members only; audited).
+- **M5:** the target-vs-excluded company overlap check is case-insensitive in the API but
+  case-sensitive in the database constraint (the API always runs first).
 
 - Rate limiting is not implemented (no endpoints that need it yet); hook point is `createApiRoute`.
 - Key-based log redaction is intentionally broad: any key containing `token`, `session`, `secret` etc. is

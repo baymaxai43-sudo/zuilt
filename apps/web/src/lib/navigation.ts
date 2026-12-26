@@ -7,13 +7,7 @@ import type { Route } from 'next';
  */
 
 export type SectionSlug =
-  | 'agent'
-  | 'campaigns'
-  | 'opportunities'
-  | 'applications'
-  | 'activity'
-  | 'integrations'
-  | 'billing';
+  'agent' | 'opportunities' | 'applications' | 'activity' | 'integrations' | 'billing';
 
 export interface NavItem {
   label: string;
@@ -36,13 +30,6 @@ export const UPCOMING_SECTIONS: Record<SectionSlug, UpcomingSection> = {
     milestone: 'M6',
     summary:
       'The central ZUILT assistant: one conversation where you describe your goals and it asks only for the context it still needs.',
-  },
-  campaigns: {
-    slug: 'campaigns',
-    label: 'Campaigns',
-    milestone: 'M5',
-    summary:
-      'Goal-driven campaigns (a job search, freelance hunt or scholarship drive) with their own context, targets and progress.',
   },
   opportunities: {
     slug: 'opportunities',
@@ -93,7 +80,8 @@ const section = (slug: SectionSlug): NavItem => ({
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Overview', href: '/app', available: true },
   section('agent'),
-  section('campaigns'),
+  // M5: Campaigns.
+  { label: 'Campaigns', href: '/app/campaigns' as Route, available: true },
   // M4: CV Library (with the Professional Profile at /app/profile).
   { label: 'CV Library', href: '/app/cv-library' as Route, available: true },
   section('opportunities'),

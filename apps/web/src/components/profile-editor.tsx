@@ -177,7 +177,7 @@ function readValue(category: FactCategory, form: FormData): Record<string, unkno
   return out;
 }
 
-function firstError(failure: ApiFailure | null): string | null {
+export function firstError(failure: ApiFailure | null): string | null {
   if (!failure) return null;
   const d = failure.error.details;
   if (failure.error.code === 'VALIDATION_ERROR' && Array.isArray(d) && d[0]) {
@@ -187,7 +187,7 @@ function firstError(failure: ApiFailure | null): string | null {
   return failure.error.message;
 }
 
-function FactForm({
+export function FactForm({
   category,
   initial,
   submitLabel,
@@ -287,7 +287,7 @@ function FactForm({
   );
 }
 
-function SourceBadge({ fact }: { fact: FactView }) {
+export function SourceBadge({ fact }: { fact: FactView }) {
   const status =
     fact.verificationStatus === 'user_provided'
       ? { text: 'Added by you', tone: 'bg-slate-100 text-slate-700' }

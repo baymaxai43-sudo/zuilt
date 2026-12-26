@@ -4,25 +4,110 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 
 ## Current status (resume here)
 
-| Milestone                                | Status                      | Merged as             |
-| ---------------------------------------- | --------------------------- | --------------------- |
-| M1 Foundation and architecture           | Done                        | PR #1 (`3590fe0`)     |
-| M2 Authentication and workspace creation | Done                        | PR #2 (`6444ad6`)     |
-| M3 Workspace management                  | Done                        | PR #3 (`7e6b4e6`)     |
-| M4 Professional identity and CV library  | Done (live checks deferred) | PR #4 (squash-merged) |
-| M5 Campaign management                   | **Next**                    | —                     |
+| Milestone                                 | Status                      | Merged as             |
+| ----------------------------------------- | --------------------------- | --------------------- |
+| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`)     |
+| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`)     |
+| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`)     |
+| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`)     |
+| M5 Campaign management                    | Done (live checks deferred) | PR #5 (squash-merged) |
+| M6 Central agent and context intelligence | **Next**                    | —                     |
 
-**Next step — M5 Campaign management** (spec §3.4, §4.5, §6.3, §18 M5): `campaigns` and
-`campaign_context` tables with RLS (same private.* write pattern), campaign CRUD/archiving, campaign-
-scoped context records (never promoted to the identity automatically), CV association through a
-`campaign_cvs (campaign_id, cv_id)` join table (hook described in architecture §11b), portfolio reuse
-through `listReusablePortfolioProjects` (only sources with `reuse_authorized`), the Campaigns section
-replacing its placeholder, and campaign-scoped `professional_facts.scope` with a campaign FK.
+**Next step — M6 Central agent and context intelligence** (spec §4.4, §5 steps 5 and 8, §6, §10
+"AI provider strategy", §18 M6): `conversations` and `messages` tables with RLS (same private.* write
+pattern; a conversation belongs to the workspace and optionally to one campaign), the Agent section
+replacing its placeholder, context retrieval through `getCampaignContext()` (`@zuilt/campaigns`) for
+campaign chats and the professional profile for workspace chats, missing-information detection and
+clarification questions via Gemini structured output (`packages/ai`), and saving answers at the
+correct scope: identity facts as `ai_extracted_unverified`/user-confirmed, campaign answers as
+`campaign_context` rows with `source = 'agent'` (schema already allows it; they stay unverified until
+a person confirms) or campaign-scoped facts — never promoted across scopes automatically. Gemini is
+the only provider; without `GEMINI_API_KEY` the agent must say it is not configured. M6 must not
+perform external actions; the automation permission is enforced from M9/M10 via
+`campaignRequiresApproval`.
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
-(then `pnpm db:migrate` applies M1–M4, including the `cv-files` bucket and storage policies),
-`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `FIRECRAWL_API_KEY`, and a hosting target. See
-[deferred.md](deferred.md) for every deferred live test.
+(then `pnpm db:migrate` applies M1–M5, including the `cv-files` bucket and storage policies),
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (required to test M6 for real),
+`FIRECRAWL_API_KEY`, and a hosting target. See [deferred.md](deferred.md) for every deferred live
+test.
+
+## 2026-12-26 — M5 Campaign Management
+
+**Inspected first:** spec §3.4, §4.5, §6.3, §6.4, §11 (approval requirements), §15, §18 (M5), §19;
+`docs/*`; M1–M4 on `main` (`80993d3`). No `DATABASE_URL` was available, so nothing ran against the
+live project; no other Supabase project or repository was touched. **Owner addition during M5:** a
+per-campaign automation mode (ask first by default / limited / fully automated; only owners/admins may
+enable automation; recorded and audited now, enforced in M9/M10) — this replaced the planned
+`weekly_application_limit` setting, which the limited mode's daily cap supersedes.
+
+**Delivered**
+
+- Migration `20261226000000_campaign_management`: tables `campaigns`, `campaign_cvs`,
+  `campaign_context` (RLS, member SELECT only, no write grants, composite workspace FKs, honesty
+  constraints on salary, archive state, automation limits, §6.4 source/verification/confidence);
+  `professional_facts.campaign_id` + `scope = 'campaign'`; 13 role-checked `private.*` operations
+  (create/update/status/automation/delete campaign, set CVs, context CRUD, campaign fact CRUD +
+  promote); internal helpers (locks, jsonb parsing, list/host validators) and the
+  `campaign_cvs_keep_primary` trigger; M4's `update/review/delete_professional_fact` and
+  `insert_extracted_facts` re-created to keep campaign facts out of identity paths; audit entries for
+  every change.
+- `packages/campaigns` (new): `model.ts` (vocabularies, limits, lifecycle `nextStatus`,
+  `campaignPermissions`, `canSetAutomationMode`, automation copy, `approvalDecision` /
+  `campaignRequiresApproval`, `destinationHost`), `schemas.ts` (strict zod inputs, list
+  normalisation, salary/automation refinements, `toCampaignFields`), `service.ts` (list/get/create/
+  update/status/automation/delete, CV selection, context, campaign facts, promotion,
+  `getCampaignContext` bundle with reuse-consent filtering), `errors.ts`. Subpath
+  `@zuilt/campaigns/model` for client components.
+- `packages/identity`: `FactView.scope` includes `campaign` + `campaignId`; `getProfile` and the
+  profile fact routes ignore campaign facts; `toFact` / `FactRow` exported.
+- Web: `lib/server/campaign-routes.ts` (15 handlers) and 10 route files under
+  `api/workspaces/[workspaceId]/campaigns/**`; pages `/app/campaigns` (cards per spec §4.5, current /
+  archived views), `/app/campaigns/new`, `/app/campaigns/[campaignId]` (CV picker, target and
+  preferences, automation with plain-language consequences, context, campaign-only facts with "Add to
+  profile", reusable profile information, lifecycle + typed-name delete); components
+  `campaign-card.tsx`, `campaigns.tsx`; `FactForm`/`SourceBadge`/`firstError` exported from
+  `profile-editor.tsx`; navigation: Campaigns is live; client `api()` supports `PUT`.
+- `packages/config`: `CURRENT_MILESTONE = 'M5'`. CI web smoke: health reports `20261226000000`,
+  campaign pages gated, cross-site campaign creation refused.
+- Docs: architecture (§2, §7.4, §11b, §11c, §13, §14), api (M5 section), deferred, README.
+
+**Tests (Vitest), 311 total (+32):** errors 9, logger 9, config 12, ai 10, db 14, worker 5,
+workspaces 53, identity 108, campaigns 16 unit + 12 DB integration, web 63 (incl. 4 new M5 route
+integration tests and the updated navigation tests). 93 run against Postgres when
+`TEST_DATABASE_URL` is set.
+
+M5 DB coverage: no direct writes on the new tables; new operations executable by `authenticated`
+only, internals by nobody, `anon` still only the invite preview; RLS on every public table; create
+with every attribute and re-read equality (settings persist exactly); SQL-level validation (unknown
+keys, missing target, incomplete/inverted salary, bad enums, duplicate/padded list items, wrong types,
+target/excluded overlap); case-insensitive name uniqueness per workspace; partial update + audit of
+changed fields, no audit on no-op; isolation across workspaces at service, SQL-function and RLS
+level; full lifecycle incl. invalid transitions, archived read-only for every write path, member vs
+creator vs admin for archive/delete, delete only when not active and with the exact name, cascade of
+context/facts; CV selection per campaign (independent campaigns, cross-workspace CV refused, CV
+without uploaded version refused, shape checks, new CV version picked up, primary promoted when the
+primary CV is deleted); context CRUD scoped to its campaign; campaign facts absent from the profile
+and other campaigns, untouchable through identity paths, not blocking CV suggestions, explicit
+promotion once (`fact_exists` on repeat); campaign bundle uses only verified identity facts and
+portfolio data only while reuse is authorised (revocation removes it); automation: member refused
+(service and SQL), owner creates fully automated in one transaction, admin sets limited, invalid
+limited settings refused in SQL, member lowers to ask-first, who/when recorded, audit only on change;
+campaign limit. Unit coverage: schemas, `toCampaignFields`, state machine table, permission matrix,
+`campaignRequiresApproval` (default, full, paused/archived, unknown action, limited by action /
+destination incl. subdomains and look-alike domains / cap / missing usage), destination parsing,
+error mapping. Route coverage: 401 on all 15 handlers; full create → list → patch → CVs → context →
+facts → promote → pause → delete flow; automation permissions and validation; outsider 404,
+malformed id 404, cross-site 403, unknown field 400, bad filter 400, duplicate name 409.
+
+**Verified locally:** format, lint, typecheck, secret scan, all tests against Postgres 17, production
+build; migrations on a fresh database and re-run (idempotent); `next start` smoke: `/api/health`
+reports milestone M5 and migration `20261226000000`, `/app/campaigns*` redirect when signed out,
+cross-site campaign POST → 403. Signed-in page rendering was not exercised in a browser (deferred).
+
+**Issues found and fixed during M5:** host validation accepted IP-like names such as `10.0.0.1x`
+(last label must now start with a letter, in zod and SQL); a stale incremental `tsc` cache hid two
+strictness errors in a test that `next build` caught.
 
 ## 2026-12-25 — M4 Professional Identity and CV Library
 

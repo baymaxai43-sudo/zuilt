@@ -272,7 +272,8 @@ deployment lacks `GEMINI_API_KEY`, `FIRECRAWL_API_KEY` or Supabase; nothing is c
 
 **Types.** `Capabilities = { cvStorage, cvExtraction, portfolioFetch }` (booleans).
 `Fact = { id, category, value, label, source: "user"|"cv"|"portfolio", sourceLabel,
-sourceCvVersionId, sourcePortfolioSourceId, scope: "professional_identity"|"workspace",
+sourceCvVersionId, sourcePortfolioSourceId, scope: "professional_identity"|"workspace"|"campaign",
+campaignId (M5; set only for campaign-scoped facts, which never appear in profile responses),
 verificationStatus: "user_provided"|"ai_extracted_unverified"|"user_verified", confidence (AI only,
 0–1), evidence (verbatim quote, AI only), originalValue (value before a user correction), rejected,
 reviewedAt, createdAt, updatedAt }`. Categories and value shapes: `name {fullName}`, `headline
@@ -390,6 +391,106 @@ Body `{ decision: "confirm"|"reject", edits?: { name?, description?, url?, role?
 Only suggestions can be reviewed; a confirmed name that already exists → `409
 portfolio_project_duplicate`. `200 { reviewed: true }`.
 
+## Campaigns (M5)
+
+All routes below are **auth + member** of `:workspaceId` (non-member, unknown or malformed id →
+`404`; a campaign or entry of another workspace or campaign → `404`). Writes follow the conventions
+above. New `details.reason` values: `campaign_not_found`, `campaign_context_not_found` (404);
+`automation_forbidden` (403); `campaign_name_taken`, `campaign_archived`, `campaign_active`,
+`invalid_transition`, `cv_not_ready`, `fact_exists` (409, plus M4's `limit_reached`); `invalid_campaign`,
+`invalid_campaign_cvs`, `invalid_context`, `invalid_automation` (400). Limits: 100 campaigns per
+workspace, 5 CVs, 200 context entries and 200 facts per campaign.
+
+**Permissions.** All members: view, create, edit target/preferences/settings, choose CVs, manage
+context and campaign facts, promote a campaign fact, pause, resume, set automation back to
+`approval_required`. Owner, admin or the campaign's creator: archive, restore, delete. **Owner or
+admin only: set automation to `limited` or `full`.** An archived campaign is read-only (`409
+campaign_archived`) until restored. Delete requires the campaign not to be active (`409
+campaign_active`) and the exact name.
+
+**Types.** `Campaign = { id, name, targetRole, targetIndustry, targetLocation, workArrangements:
+("remote"|"hybrid"|"onsite")[], employmentTypes: ("full_time"|"part_time"|"contract"|"freelance"|
+"internship"|"temporary")[], experienceLevel: student|entry|junior|mid|senior|lead|executive|null,
+salary: { min, max, currency (ISO 4217), period: year|month|week|day|hour } | null, targetCompanies[],
+excludedCompanies[], excludedIndustries[], requiredSkills[], preferredSkills[], instructions, status:
+active|paused|archived, statusChangedAt, archivedAt, executionSettings: { discoveryFrequency:
+manual|daily|weekly }, automation: { mode: approval_required|limited|full, dailyCap,
+allowedActions: (send_email|submit_application|send_message|send_followup)[], allowedDestinations:
+host[], setBy, setAt }, createdBy, createdAt, updatedAt, cvs: CampaignCv[], primaryCv: CampaignCv |
+null, progress: { opportunitiesDiscovered: null, applicationsPrepared: null, lastExecutionAt: null }
+(null = not tracked until M7–M9, never a fabricated 0), counts: { context, facts }, permissions: {
+canEdit, canPause, canResume, canArchive, canRestore, canDelete, canSetAutomation,
+deleteBlockedReason: "campaign_active"|null } }`. `CampaignCv = { cvId, title, isPrimary,
+currentVersion: { id, versionNumber, originalFilename } | null }` (campaigns use each CV's newest
+uploaded version). `ContextEntry = { id, campaignId, kind: note|preference|constraint, body, source:
+user|agent, verificationStatus: user_provided|ai_inferred_unverified|user_verified, confidence,
+scope: "campaign", reviewAfter, createdBy, createdAt, updatedAt }`.
+
+### `GET | POST /api/workspaces/:workspaceId/campaigns`
+
+GET `?filter=current|archived|all` (default `current` = active + paused) → `200 { campaigns:
+Campaign[], permissions: { canEnableAutomation } }` (active first, then paused, newest first). POST
+body `{ name (1–120), targetRole (1–120), targetIndustry?, targetLocation?, workArrangements?,
+employmentTypes?, experienceLevel?, salary? ({ min?, max?, currency, period }, at least one amount,
+min ≤ max), targetCompanies?, excludedCompanies? (no overlap with targets), excludedIndustries?,
+requiredSkills?, preferredSkills? (≤ 50 items each, trimmed, de-duplicated case-insensitively),
+instructions? (≤ 4000), discoveryFrequency?, automation? }` → `201 { campaign }` (status `active`).
+`automation` as in `PUT …/automation`; a non-default mode from a member → `403
+automation_forbidden` and nothing is created. Same name (case-insensitive) in the workspace → `409
+campaign_name_taken`.
+
+### `GET | PATCH | DELETE /api/workspaces/:workspaceId/campaigns/:campaignId`
+
+GET `200 { campaign, context: ContextEntry[], facts: Fact[] (this campaign's scope only), available:
+{ identityFacts: Fact[], portfolioProjects: PortfolioProject[] } }` — `available` is what the campaign
+may draw on from the professional identity: user-provided/user-verified facts only (never unverified
+suggestions), portfolio-sourced facts and confirmed projects only from sources with reuse authorised.
+PATCH: any subset of the POST fields except `automation` (`""` clears optional text, `salary: null`
+clears the salary) → `200 { campaign }`; changes are audited with the changed field names. DELETE
+body `{ confirmName }` → `200 { deleted: true }`; context, campaign facts and CV selection go with
+it, CVs stay in the library.
+
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/status`
+
+Body `{ action: "pause"|"resume"|"archive"|"restore" }`. Transitions: active→paused (pause),
+paused→active (resume), active|paused→archived (archive, owner/admin/creator), archived→paused
+(restore, owner/admin/creator). Others → `409 invalid_transition` (or `campaign_archived`). `200 {
+campaign }`.
+
+### `PUT /api/workspaces/:workspaceId/campaigns/:campaignId/automation`
+
+Body `{ mode: "approval_required"|"limited"|"full", dailyCap? (1–100, required for limited),
+allowedActions? (≥ 1 required for limited), allowedDestinations? (host names such as
+`greenhouse.io`; scheme/path stripped; subdomains included; empty = any destination) }`. Values other
+than `mode` are ignored unless `mode` is `limited`. `limited`/`full` → owner/admin only (`403`).
+Records `setBy`/`setAt` and writes `campaign.automation_changed` (from, to, limits) when something
+changed. `200 { campaign }`. **Recorded only in M5**: nothing sends or submits yet; M9/M10 must call
+`campaignRequiresApproval` (`@zuilt/campaigns`) before every external action.
+
+### `PUT /api/workspaces/:workspaceId/campaigns/:campaignId/cvs`
+
+Body `{ cvIds: uuid[] (≤ 5, unique), primaryCvId: uuid | null (one of cvIds; null only when empty) }`
+replaces the selection atomically. CVs must belong to the workspace (`404 cv_not_found`) and have an
+uploaded version (`409 cv_not_ready`). When a selected primary CV is deleted from the library, the
+oldest remaining selected CV becomes primary. `200 { campaign }`.
+
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/context` · `PATCH | DELETE …/context/:entryId`
+
+POST body `{ kind, body (1–4000), reviewAfter? (YYYY-MM-DD) }` → `201 { entry }`. PATCH body any of `{
+kind, body, reviewAfter (null clears) }` → `200 { entry }`. DELETE → `200 { deleted: true }`.
+
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/facts` · `PATCH | DELETE …/facts/:factId`
+
+Campaign-scoped facts, same body shapes as the profile fact routes (`{ category, value }` /
+`{ value }`); stored as `user_provided`, `scope: "campaign"`. They never appear in `/profile`, are not
+visible to other campaigns, and profile fact routes answer `404` for them.
+
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/facts/:factId/promote`
+
+Body `{}`. Explicitly copies the fact's value into the professional identity as a new user-provided
+fact (the campaign fact stays). `200 { profileFactId }`; an identical identity fact → `409
+fact_exists`. Never happens automatically.
+
 ### Any other `/api/*`
 
 `404` with error code `NOT_FOUND`.
@@ -397,7 +498,7 @@ portfolio_project_duplicate`. `200 { reviewed: true }`.
 ## Conventions for new routes
 
 - Add the handler to `createRoutes` (`apps/web/src/lib/server/routes.ts`, or a feature module such as
-  `identity-routes.ts` spread into it) and bind it in `route.ts`;
+  `identity-routes.ts` / `campaign-routes.ts` spread into it) and bind it in `route.ts`;
   it is wrapped by `createApiRoute` (envelope, request id, cookies, same-origin check).
 - Get identity with `requireUser`; call `requireMembership(sql, actor, workspaceId, roles?)` before any
   workspace-scoped work; run queries through `withUserContext` so RLS applies.
