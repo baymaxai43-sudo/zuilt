@@ -18,15 +18,26 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
 
-**M8 in progress (Hark, branch `m8-opportunity-discovery`, draft PR).** If this work is cut off,
-resume from the branch. Plan: package `@zuilt/opportunities` (Serper search adapter + unconfigured
-adapter, listing pages through the M4 Firecrawl adapter and SSRF/robots pipeline, normalisation,
-dedupe keys, deterministic campaign matching with explanations); migration
-`20261229000000_opportunity_discovery` (opportunities, opportunity_sources, company_research,
-opportunity_discovery_runs; worker writes only under the job lease; member status changes and
-discovery requests via role-checked private functions with audit and SQL rate limits); discovery /
-research / matching runners in `packages/agent`; job type `opportunity.discovery`; campaign page
-Opportunities section and real campaign card counts.
+**M8 in progress (Hark, branch `m8-opportunity-discovery`, draft PR #10) — paused 2026-12-26 17:28 WAT.**
+
+Done (pushed): migration `20261229000000_opportunity_discovery` (opportunities, opportunity_sources,
+company_research, opportunity_discovery_runs; RLS; worker-only lease-checked writers; member
+`request_opportunity_discovery` with SQL rate limits and `set_opportunity_status`, audited; job type
+`opportunity.discovery`; run/job status trigger; discovery/research/matching runnable). Package
+`@zuilt/opportunities` (Serper adapter + unconfigured provider, normalisation/dedupe keys, rule-based
+matching with explanations, pipeline using the M4 Firecrawl/SSRF/robots fetcher, services, worker
+handler). Agent runners for discovery/research/matching, prompt updated, worker wiring (lease 300 s).
+API routes (list / discover / status), campaign page Opportunities panel, real campaign card counts.
+Config/env: `SERPER_API_KEY`, `SERPER_API_URL` in env schema, `.env.example`, `render.yaml`.
+Tests: opportunities unit (21) + DB integration (7), agent M8 orchestration test, web route test,
+existing tests updated; CI smoke updated. Locally passing: format:check, lint, typecheck,
+check:secrets, and the agent / opportunities / campaign+agent+opportunity route suites.
+
+Remaining: run the full `pnpm test` and `pnpm build`; verify worker prod bundle
+(`pnpm --filter @zuilt/worker deploy --prod --legacy` + `node dist/main.js --once`); update docs
+(architecture, api, deferred incl. live Serper/Firecrawl tests and Gemini-assisted matching deferred,
+milestones → In review, README); replace PR #10 description with the milestone report; CI green on
+final head; mark ready; squash-merge (owner approved); confirm CI on main.
 
 **Next step — M8 Opportunity discovery and research** (spec §8, §9, §18 M8; owner goal: work like an
 automated Jobberman — find real jobs, match them to the campaign CV and profile, then M9 tailors and
