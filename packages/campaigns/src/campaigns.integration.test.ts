@@ -254,7 +254,7 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
       cvs: [],
       primaryCv: null,
       progress: {
-        opportunitiesDiscovered: null,
+        opportunitiesDiscovered: 0,
         applicationsPrepared: null,
         lastExecutionAt: null,
       },

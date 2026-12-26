@@ -145,7 +145,7 @@ describe.skipIf(!baseUrl)('campaign routes (TEST_DATABASE_URL)', () => {
       status: 'active',
       salary: { min: 60000, max: null, currency: 'GBP', period: 'year' },
       automation: { mode: 'approval_required' },
-      progress: { opportunitiesDiscovered: null, applicationsPrepared: null },
+      progress: { opportunitiesDiscovered: 0, applicationsPrepared: null },
     });
     const c = { ...w, campaignId: campaign.id as string };
 

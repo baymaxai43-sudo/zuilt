@@ -4,8 +4,8 @@ import type { CampaignView } from '@zuilt/campaigns';
 import { AUTOMATION_MODE_COPY, optionLabel } from '@zuilt/campaigns/model';
 
 /**
- * Campaign card (spec §4.5). Counters for opportunities (M8), applications (M9) and
- * executions (M7) are shown as "not tracked yet" — never as a made-up number.
+ * Campaign card (spec §4.5). Opportunities and the last discovery run are real (M8);
+ * applications (M9) are shown as "not tracked yet" — never as a made-up number.
  */
 
 const STATUS_STYLE: Record<CampaignView['status'], string> = {
@@ -61,9 +61,26 @@ export function CampaignCard({ campaign: c }: { campaign: CampaignView }) {
       </div>
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="Selected CV" value={c.primaryCv ? c.primaryCv.title : 'None selected'} />
-        <Stat label="Opportunities" value="Not tracked yet" hint="Discovery arrives in M8" />
+        <Stat
+          label="Opportunities"
+          value={
+            c.progress.opportunitiesDiscovered === null
+              ? 'Not tracked yet'
+              : String(c.progress.opportunitiesDiscovered)
+          }
+        />
         <Stat label="Applications prepared" value="Not tracked yet" hint="Arrives in M9" />
-        <Stat label="Last execution" value="None yet" hint="Executions arrive in M7" />
+        <Stat
+          label="Last discovery run"
+          value={
+            c.progress.lastExecutionAt
+              ? new Date(c.progress.lastExecutionAt).toLocaleString(undefined, {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })
+              : 'None yet'
+          }
+        />
         <Stat label="Automation" value={AUTOMATION_MODE_COPY[c.automation.mode].label} />
       </dl>
     </li>
