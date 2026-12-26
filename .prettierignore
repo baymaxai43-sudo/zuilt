@@ -3,3 +3,5 @@ pnpm-lock.yaml
 dist
 coverage
 node_modules
+# Verbatim copy of the product specification; keep byte-identical to the source.
+docs/spec.md
