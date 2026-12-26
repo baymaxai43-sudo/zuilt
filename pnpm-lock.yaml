@@ -129,9 +129,15 @@ importers:
       '@zuilt/errors':
         specifier: workspace:*
         version: link:../../packages/errors
+      '@zuilt/identity':
+        specifier: workspace:*
+        version: link:../../packages/identity
       '@zuilt/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@zuilt/opportunities':
+        specifier: workspace:*
+        version: link:../../packages/opportunities
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
@@ -184,6 +190,9 @@ importers:
       '@zuilt/logger':
         specifier: workspace:*
         version: link:../logger
+      '@zuilt/opportunities':
+        specifier: workspace:*
+        version: link:../opportunities
       '@zuilt/workspaces':
         specifier: workspace:*
         version: link:../workspaces

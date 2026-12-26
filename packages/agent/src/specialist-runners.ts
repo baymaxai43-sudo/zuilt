@@ -1,15 +1,24 @@
 import { getCampaignContext } from '@zuilt/campaigns';
 import type { Sql, UserActor } from '@zuilt/db';
 import { getProfile, listCvs, listPortfolio, type CvView } from '@zuilt/identity';
+import { AppError } from '@zuilt/errors';
+import {
+  runCampaignDiscovery,
+  runCampaignMatching,
+  runCampaignResearch,
+  UnconfiguredSearchProvider,
+  type OpportunityDeps,
+} from '@zuilt/opportunities';
 import { assessConversation, getConversation } from './service';
 import type { SpecialistName } from './specialists';
 
 /**
  * What each runnable specialist does in the background (M7). Every read runs as the
  * member who made the request, under RLS, inside the conversation's scope — the same
- * boundary the central assistant has. Nothing here calls an AI model or acts outside
- * ZUILT: these specialists analyse the records the user already has and report plainly
- * what they found. Later milestones add specialists that discover, match and draft.
+ * boundary the central assistant has. Nothing here calls an AI model or acts on the
+ * user's behalf outside ZUILT. M7's specialists analyse the records the user already has;
+ * M8's discovery, research and matching specialists search the web through the
+ * configured providers and write results only under the job's lease.
  */
 
 export interface SpecialistInput {
@@ -19,6 +28,8 @@ export interface SpecialistInput {
   workspaceId: string;
   conversationId: string;
   campaignId: string | null;
+  /** The queue job and its lease: specialists that store results write under it. */
+  job?: { id: string; leaseToken: string };
   signal?: AbortSignal;
 }
 
@@ -209,8 +220,188 @@ export const runPortfolioSpecialist: SpecialistRunner = async (input) => {
   };
 };
 
-export const SPECIALIST_RUNNERS: Partial<Record<SpecialistName, SpecialistRunner>> = {
-  context: runContextSpecialist,
-  cv_intelligence: runCvIntelligenceSpecialist,
-  portfolio: runPortfolioSpecialist,
+// ---------------------------------------------------------------------------
+// M8: discovery, research and matching (one campaign each)
+// ---------------------------------------------------------------------------
+
+const NEEDS_CAMPAIGN = (what: string): SpecialistResult => ({
+  summary: `${what} works inside a campaign. Ask from a campaign’s conversation so ZUILT knows the target role, location and preferences.`,
+  output: { scope: 'workspace', status: 'needs_campaign' },
+});
+
+/** Limits and "already running" answers are reported plainly instead of failing the step. */
+const SOFT_REASONS = new Set([
+  'discovery_in_progress',
+  'discovery_rate_limited',
+  'workspace_discovery_rate_limited',
+  'campaign_not_active',
+]);
+
+function softStop(error: unknown): SpecialistResult | null {
+  if (!(error instanceof AppError)) return null;
+  const reason = (error.details as { reason?: string } | undefined)?.reason;
+  if (!reason || !SOFT_REASONS.has(reason)) return null;
+  return { summary: clip(error.message, 500), output: { status: 'not_started', reason } };
+}
+
+const requireJob = (input: SpecialistInput) => {
+  if (!input.job) throw new Error('this specialist needs its queue job lease');
+  return input.job;
 };
+
+const SEARCH_FAILURE_COPY: Record<string, string> = {
+  search_rate_limited: 'the search provider is rate limiting requests',
+  search_timeout: 'the search provider did not answer in time',
+  search_failed: 'the search provider returned an error',
+};
+
+export function createDiscoverySpecialist(deps: OpportunityDeps): SpecialistRunner {
+  return async (input) => {
+    if (!input.campaignId) return NEEDS_CAMPAIGN('Opportunity discovery');
+    let outcome;
+    try {
+      outcome = await runCampaignDiscovery(
+        input.sql,
+        input.actor,
+        input.workspaceId,
+        input.campaignId,
+        requireJob(input),
+        deps,
+        input.signal,
+      );
+    } catch (error) {
+      const soft = softStop(error);
+      if (soft) return soft;
+      throw error;
+    }
+    const { counts } = outcome;
+    const base = { scope: 'campaign', runId: outcome.runId, status: outcome.status, counts };
+    if (outcome.status === 'not_configured') {
+      return {
+        summary:
+          'Opportunity search is not configured on this deployment yet, so nothing was searched. No listings were invented.',
+        output: base,
+      };
+    }
+    if (outcome.status === 'failed') {
+      return {
+        summary: `Could not search for opportunities: ${
+          SEARCH_FAILURE_COPY[outcome.reason ?? ''] ?? 'the search failed'
+        }. Nothing was stored.`,
+        output: { ...base, reason: outcome.reason },
+      };
+    }
+    const best = outcome.top[0];
+    const setAside = counts.invalid + counts.excluded;
+    const parts = [
+      `Searched ${plural(outcome.queries.length, 'query', 'queries')}: ${plural(counts.new, 'new opportunity', 'new opportunities')}, ${plural(counts.duplicates, 'duplicate')}${setAside ? `, ${setAside} set aside (not listings, unreadable or excluded)` : ''}.`,
+    ];
+    if (best) {
+      parts.push(
+        `Best match: “${clip(best.title, 80)}”${best.company ? ` at ${clip(best.company, 60)}` : ''} (${best.score}/100, rule-based estimate).`,
+      );
+    }
+    if (counts.new > 0 && outcome.top.every((t) => t.verification === 'unverified')) {
+      parts.push('Listing pages were not opened, so details come from search results only.');
+    }
+    return {
+      summary: clip(parts.join(' '), 500),
+      output: { ...base, top: outcome.top.slice(0, 5) },
+    };
+  };
+}
+
+export function createResearchSpecialist(deps: OpportunityDeps): SpecialistRunner {
+  return async (input) => {
+    if (!input.campaignId) return NEEDS_CAMPAIGN('Company research');
+    const outcome = await runCampaignResearch(
+      input.sql,
+      input.actor,
+      input.workspaceId,
+      input.campaignId,
+      requireJob(input),
+      deps,
+      input.signal,
+    );
+    const output = { scope: 'campaign', ...outcome };
+    if (outcome.status === 'not_configured') {
+      return {
+        summary:
+          'Company research needs the search provider, which is not configured on this deployment yet. Nothing was researched.',
+        output,
+      };
+    }
+    if (outcome.status === 'failed') {
+      return {
+        summary: `Could not research companies: ${
+          SEARCH_FAILURE_COPY[outcome.reason ?? ''] ?? 'the search failed'
+        }.`,
+        output,
+      };
+    }
+    const done = outcome.researched;
+    const summary =
+      done.length === 0
+        ? outcome.skipped > 0
+          ? `The companies in this campaign were researched recently (${outcome.skipped}); nothing new to add.`
+          : 'There are no companies to research yet. Find opportunities first, or add target companies to the campaign.'
+        : `Researched ${plural(done.length, 'company', 'companies')}: ${done
+            .slice(0, 4)
+            .map((d) => clip(d.company, 50))
+            .join(
+              ', ',
+            )}${done.length > 4 ? ', …' : ''}. Notes link to their sources and are unverified.`;
+    return { summary: clip(summary, 500), output };
+  };
+}
+
+export const runMatchingSpecialist: SpecialistRunner = async (input) => {
+  if (!input.campaignId) return NEEDS_CAMPAIGN('Opportunity matching');
+  const outcome = await runCampaignMatching(
+    input.sql,
+    input.actor,
+    input.workspaceId,
+    input.campaignId,
+    requireJob(input),
+    input.signal,
+  );
+  if (outcome.scored === 0) {
+    return {
+      summary:
+        'No stored opportunities to match yet. Opportunities found by discovery are scored as they are stored.',
+      output: { scope: 'campaign', scored: 0, top: [] },
+    };
+  }
+  const best = outcome.top[0]!;
+  const pursue = outcome.top.filter((t) => t.recommendation === 'pursue').length;
+  return {
+    summary: clip(
+      `Re-scored ${plural(outcome.scored, 'opportunity', 'opportunities')} against this campaign (rule-based estimates, not guarantees). ${pursue} look worth pursuing; best: “${clip(best.title, 80)}” (${best.score}/100).`,
+      500,
+    ),
+    output: { scope: 'campaign', scored: outcome.scored, top: outcome.top.slice(0, 5) },
+  };
+};
+
+/** The full runner set, wired to the deployment's search provider and page fetcher. */
+export function createSpecialistRunners(
+  deps: OpportunityDeps,
+): Partial<Record<SpecialistName, SpecialistRunner>> {
+  return {
+    context: runContextSpecialist,
+    cv_intelligence: runCvIntelligenceSpecialist,
+    portfolio: runPortfolioSpecialist,
+    discovery: createDiscoverySpecialist(deps),
+    research: createResearchSpecialist(deps),
+    matching: runMatchingSpecialist,
+  };
+}
+
+/** Runners with no external providers configured (honest "not configured" results). */
+export const SPECIALIST_RUNNERS = createSpecialistRunners({
+  search: new UnconfiguredSearchProvider(),
+  pages: {
+    configured: false,
+    fetch: () => Promise.reject(new Error('page fetching is not configured')),
+  },
+});

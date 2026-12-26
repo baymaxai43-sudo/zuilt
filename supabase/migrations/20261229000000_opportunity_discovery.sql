@@ -443,6 +443,9 @@ begin
     if v_scope.job_type <> 'agent.specialist' then
       raise exception 'invalid_job' using errcode = 'ZA422';
     end if;
+    if (select c.status from public.campaigns c where c.id = v_scope.campaign_id) <> 'active' then
+      raise exception 'campaign_not_active' using errcode = 'ZA409';
+    end if;
     if exists (select 1 from public.opportunity_discovery_runs r
                where r.campaign_id = v_scope.campaign_id and r.status in ('queued', 'running')) then
       raise exception 'discovery_in_progress' using errcode = 'ZA409';

@@ -15,7 +15,9 @@
     "@zuilt/config": "workspace:*",
     "@zuilt/db": "workspace:*",
     "@zuilt/errors": "workspace:*",
+    "@zuilt/identity": "workspace:*",
     "@zuilt/logger": "workspace:*",
+    "@zuilt/opportunities": "workspace:*",
     "fflate": "^0.8.4",
     "postgres": "^3.4.7",
     "zod": "^4.1.0"

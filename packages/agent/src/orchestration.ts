@@ -21,6 +21,12 @@ import { isSpecialistName, type SpecialistName } from './specialists';
 
 export const AGENT_SPECIALIST_JOB = 'agent.specialist';
 export const SPECIALIST_TIMEOUT_MS = 30_000;
+/** Specialists that call external providers get longer (the worker's lease is 300 s). */
+export const SPECIALIST_TIMEOUTS: Partial<Record<SpecialistName, number>> = {
+  discovery: 240_000,
+  research: 120_000,
+  matching: 60_000,
+};
 
 /** The parts of a claimed queue job this handler needs (structurally the worker's job). */
 export interface SpecialistJob {
@@ -79,7 +85,10 @@ export interface SpecialistJobHandlerOptions {
 
 export function createSpecialistJobHandler(options: SpecialistJobHandlerOptions) {
   const runners = options.runners ?? SPECIALIST_RUNNERS;
-  const timeoutMs = options.timeoutMs ?? SPECIALIST_TIMEOUT_MS;
+  const timeoutFor = (name: string) =>
+    options.timeoutMs ??
+    (isSpecialistName(name) ? SPECIALIST_TIMEOUTS[name] : undefined) ??
+    SPECIALIST_TIMEOUT_MS;
   const { sql } = options;
 
   async function record(
@@ -131,9 +140,10 @@ export function createSpecialistJobHandler(options: SpecialistJobHandlerOptions)
             workspaceId: step.workspace_id,
             conversationId: step.conversation_id,
             campaignId: step.campaign_id,
-            signal: ctx.signal,
+            job: { id: job.id, leaseToken: job.leaseToken },
+            signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutFor(step.specialist))]),
           }),
-          timeoutMs,
+          timeoutFor(step.specialist),
           step.specialist,
         );
       } catch (error) {
@@ -160,5 +170,10 @@ export function createSpecialistJobHandler(options: SpecialistJobHandlerOptions)
 export function jobFailureReason(error: unknown): string {
   if (error instanceof SpecialistTimeoutError) return 'timeout';
   if (error instanceof AppError) return error.code.toLowerCase();
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+    return 'timeout';
+  // Provider errors (search, page fetch) carry a stable slug reason.
+  const reason = (error as { reason?: unknown } | null)?.reason;
+  if (typeof reason === 'string' && /^[a-z0-9_]{1,64}$/.test(reason)) return reason;
   return 'job_failed';
 }
