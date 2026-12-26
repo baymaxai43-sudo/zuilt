@@ -4,33 +4,113 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 
 ## Current status (resume here)
 
-| Milestone                                 | Status                      | Merged as             |
-| ----------------------------------------- | --------------------------- | --------------------- |
-| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`)     |
-| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`)     |
-| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`)     |
-| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`)     |
-| M5 Campaign management                    | Done (live checks deferred) | PR #5 (squash-merged) |
-| M6 Central agent and context intelligence | **Next**                    | —                     |
+| Milestone                                 | Status                      | Merged as         |
+| ----------------------------------------- | --------------------------- | ----------------- |
+| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`) |
+| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`) |
+| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`) |
+| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`) |
+| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`) |
+| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
+| M7 Agent orchestration                    | **Next**                    | —                 |
 
-**Next step — M6 Central agent and context intelligence** (spec §4.4, §5 steps 5 and 8, §6, §10
-"AI provider strategy", §18 M6): `conversations` and `messages` tables with RLS (same private.* write
-pattern; a conversation belongs to the workspace and optionally to one campaign), the Agent section
-replacing its placeholder, context retrieval through `getCampaignContext()` (`@zuilt/campaigns`) for
-campaign chats and the professional profile for workspace chats, missing-information detection and
-clarification questions via Gemini structured output (`packages/ai`), and saving answers at the
-correct scope: identity facts as `ai_extracted_unverified`/user-confirmed, campaign answers as
-`campaign_context` rows with `source = 'agent'` (schema already allows it; they stay unverified until
-a person confirms) or campaign-scoped facts — never promoted across scopes automatically. Gemini is
-the only provider; without `GEMINI_API_KEY` the agent must say it is not configured. M6 must not
-perform external actions; the automation permission is enforced from M9/M10 via
-`campaignRequiresApproval`.
+From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
+Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
+
+**Next step — M7 Agent orchestration** (spec §10, §18 M7; owner goal for M7–M8: work like an
+automated Jobberman — find jobs, match them to the CV and campaign, tailor, apply). Build on
+`packages/agent`:
+
+- **Specialist registry.** Each specialist (Discovery, Research, Portfolio, CV Intelligence, Matching,
+  Application, Communication, Follow-up, Context) declares responsibilities, inputs/outputs (zod +
+  `AiResponseSchema`), permissions, tool access, failure handling and context boundary. Expose them to
+  the central agent as `AgentTool`s (`AgentDeps.tools`) or as handlers behind a router; every call
+  already goes through `authorizeToolCall` (scope boundary + `campaignRequiresApproval` for
+  `external_action`; keep `EXTERNAL_ACTIONS_ENABLED = false` until M9/M10).
+- **Routing.** Select only the needed specialists per task (spec: never all of them); the turn's
+  `objective` / `intent` from `AGENT_TURN_SCHEMA` are the inputs.
+- **Background execution and progress.** Add `executions` / `execution_steps` (RLS, private.* writes,
+  audit) and show progress summaries in the conversation (new message kind or payload) and the Activity
+  section; specialist conversations stay internal (spec §4.4). A failed specialist must not fail
+  unrelated work (pattern: `runTool` returns an error result). The durable queue itself is M10; M7 may
+  run steps in-request or via the worker skeleton, documented either way.
+- **Usage.** Record every specialist AI call in `ai_usage_events` (extend `feature`) and count it
+  toward the rate limits.
+- Update the campaign card counters (`lastExecutionAt`) and delete/archive checks for running
+  executions (architecture §11c).
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
-(then `pnpm db:migrate` applies M1–M5, including the `cv-files` bucket and storage policies),
-`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (required to test M6 for real),
-`FIRECRAWL_API_KEY`, and a hosting target. See [deferred.md](deferred.md) for every deferred live
-test.
+(then `pnpm db:migrate` applies M1–M6, including the `cv-files` bucket and storage policies),
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (required to test M4 extraction and the M6 agent
+for real), `FIRECRAWL_API_KEY`, and creating the Vercel (web) and Rumpty (worker) services. See
+[deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-26 — M6 Central Agent and Context Intelligence
+
+**Inspected first:** spec §4.4, §5, §6, §10, §17, §18 (M6), §19; `docs/*`; M1–M5 on `main`
+(`e39fcf7`). No `DATABASE_URL` and no `GEMINI_API_KEY` were available: nothing ran against the live
+project, no other Supabase project or repository was touched, and no live model was called.
+**Owner additions during M6:** a Rumpty Blueprint (`render.yaml`) for the worker only, with the web app
+on Vercel (an earlier request for a web service in the Blueprint was replaced by this); handoff docs
+for contributing agents (`AGENTS.md`, `docs/spec.md`, `docs/milestones.md`, PR template).
+
+**Delivered**
+
+- Migration `20261227000000_central_agent`: tables `agent_conversations` (owner-private),
+  `agent_messages`, `agent_clarifications`, `ai_usage_events` (RLS, SELECT only, no write grants);
+  `campaign_context.evidence/agent_message_id`; `professional_facts.source = 'agent'`; 11 role-checked
+  `private.*` operations + internal `lock_agent_conversation`; SQL rate limits (6/min, 100/day per user
+  per workspace, 500/day per workspace, one turn per conversation); audit entries.
+- `packages/ai`: tool calling (`tools`, `toolCalls`, `tool` messages, thought signatures, grouped
+  results, thought parts ignored); `@zuilt/ai/testing` (`TestOnlyScriptedAiProvider`).
+- `packages/agent` (new): context retrieval (RLS, scope-bounded) and prompt rendering with verification
+  labels and a size budget; deterministic missing/contradictory-information rules and question
+  selection; `AGENT_TURN_SCHEMA` + `sanitizeTurn` (scope decided server-side, verbatim grounding of
+  suggestions, reference filtering); system prompt; tool registry with `authorizeToolCall` (context
+  boundary + automation permission; external actions disabled); `sendAgentMessage` engine (rate limit
+  first, tool phase + structured call, honest not-configured and failure notices, usage ledger);
+  conversation services (CRUD, detail, answers saved at scope, dismiss, suggestions view).
+- `packages/campaigns`: `confirmCampaignContext`, `evidence` on context views, reason
+  `context_not_unverified`. `packages/identity`: fact source `agent`; grounding helpers exported.
+- Web: `agent-routes.ts` (8 handlers) + route files under `api/workspaces/[workspaceId]/agent/**`,
+  campaign context confirm route; pages `/app/agent`, `/app/agent/[conversationId]`; `agent.tsx`
+  (chat, question cards with choice/text answers and "saved to …", suggestions with confirm/reject,
+  rule checks side panel, rename/delete); Agent in the navigation; campaign page links to the agent and
+  shows/confirm agent suggestions with their evidence; profile badge for assistant suggestions.
+- `CURRENT_MILESTONE = 'M6'`; CI smoke: migration `20261227000000`, `/app/agent*` gated, cross-site
+  agent message refused.
+- Docs: architecture (§2, §7.5, §9, §11d, §13, §14, §15 deployment), api (M6), deferred, README.
+
+**Tests (Vitest), 353 total (+42):** errors 9, logger 9, config 12, ai 14 (+4 tool calling), db 14,
+worker 5, workspaces 53, identity 108, campaigns 28, agent 23 unit + 12 DB integration (new), web 66
+(+3: agent route integration tests; navigation updated). DB suites run against Postgres when
+`TEST_DATABASE_URL` is set.
+
+M6 coverage: grants (no direct writes, operations for `authenticated` only, internals for nobody,
+`anon` unchanged, RLS everywhere); conversation privacy (other members and outsiders 404 at service,
+SQL and RLS level); not-configured path (message + rules notice, no AI usage, no duplicate questions);
+answers saved at the correct scope (CV choice → campaign CV selection, text → campaign context as
+user-provided, workspace → profile facts) and never in the profile or a sibling campaign; answered
+questions not re-asked in new conversations, still asked in other campaigns, remembered after a
+conversation is deleted; dismiss; AI campaign turn (structured request, references filtered,
+ungrounded suggestion dropped, grounded one stored unverified with evidence, AI question saved to the
+campaign, confirm once); AI workspace turn (tool calls incl. invalid args/unknown tool, signature
+round-trip, profile suggestion pending until accepted, then usable by campaigns); context boundary
+for tools; AI failure and bad output (honest notice, failed usage, nothing saved); rate limits (429,
+nothing stored, no limit without AI, deletion does not reset, busy 409, usage rows private); archived
+campaigns read-only, campaign deletion removes its chats; SQL guards (proposals need an AI reply,
+questions must stay in scope, no forged AI replies). Unit: rules for every requirement, question
+selection, output guard, prompt rendering, tool authorisation with every automation mode, schemas,
+error mapping, Gemini tool-calling HTTP shapes. Routes: 401 on all handlers, full flow, validation,
+cross-site 403, privacy 404, 429 envelope.
+
+**Verified locally:** format, lint, typecheck, secret scan, all tests against Postgres 17 (embedded),
+web and worker production builds; migration applied on fresh databases by every DB suite.
+Signed-in page rendering was not exercised in a browser (deferred).
+
+**Issues found and fixed during M6:** clarifications created in one transaction came back in random
+order (same `now()`); `created_at` now defaults to `clock_timestamp()`. CV-selection questions are
+excluded from the "answered in this scope" memory, so removing a campaign's CVs asks again.
 
 ## 2026-12-26 — M5 Campaign Management
 

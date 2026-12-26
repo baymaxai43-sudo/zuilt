@@ -3,7 +3,7 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M5 done; next: M6 (Central Agent and Context Intelligence).**
+> **Status: in development — Milestones M1–M6 done; next: M7 (Agent Orchestration).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,
@@ -14,8 +14,14 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 > preferences, campaign-specific CV selection, campaign-scoped context and facts (never promoted
 > automatically), a lifecycle (pause, resume, archive, restore, delete) and a per-campaign automation
 > permission (ask first by default; limited or full automation only by owners/admins — recorded now,
-> enforced from M9/M10). The assistant and later sections arrive in later milestones (see
-> [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of showing data.
+> enforced from M9/M10). M6 adds the central assistant: private conversations about your profile or
+> one campaign, ZUILT's own missing-information checks, clarification questions whose answers are
+> saved at the right scope (campaign context, campaign CV, or profile — never across scopes), and
+> Gemini replies with read-only tool calling and suggestions that stay unverified until you confirm
+> them. Without `GEMINI_API_KEY` the assistant says it is not configured and only shows the rule
+> checks. AI turns are rate limited per user and workspace. Later sections arrive in later
+> milestones (see [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of
+> showing data.
 
 | Milestone                                | Status                                                                                 |
 | ---------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -24,7 +30,8 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 | M3 Workspace management                  | Done                                                                                   |
 | M4 Professional identity and CV library  | Done (live Supabase / Gemini / Firecrawl checks deferred)                              |
 | M5 Campaign management                   | Done (live Supabase checks deferred)                                                   |
-| M6 Central agent and context             | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
+| M6 Central agent and context             | Done (live Supabase / Gemini checks deferred)                                          |
+| M7 Agent orchestration                   | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
 
 ## Repository layout
 
@@ -41,10 +48,13 @@ packages/
   workspaces/ Workspaces, memberships, invitations, onboarding (RLS-scoped services)
   identity/   Professional facts, CV library + extraction, portfolio (SSRF-safe), storage adapter
   campaigns/  Campaigns, CV selection, campaign context/facts, lifecycle, automation permission
+  agent/      Central assistant: conversations, context checks, clarifications, Gemini turns, tools
 supabase/
   migrations/ SQL migrations (Supabase CLI layout)
   ci/         Vanilla-Postgres shim for CI only (Supabase roles/auth stubs)
-docs/         Architecture, API, implementation log, deferred work
+docs/         Spec, milestones, architecture, API, implementation log, deferred work
+render.yaml   Rumpty Blueprint (background worker only)
+AGENTS.md     Rules for coding agents contributing a milestone
 scripts/      Repository tooling (secret scan)
 ```
 
@@ -99,7 +109,32 @@ Every variable is listed (without values) in [`.env.example`](.env.example) and 
 [`packages/config/src/env.ts`](packages/config/src/env.ts). Secrets are server-only; a secret-looking
 `NEXT_PUBLIC_*` variable is rejected at startup.
 
+## Deploy
+
+- **Web app → Vercel.** Import the repository, set **Root Directory** to `apps/web` (framework:
+  Next.js) and add the variables from `.env.example` (`APP_ENV=production`, `APP_URL`,
+  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL`, `DATABASE_SSL=require`,
+  `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`). Health check: `/api/health`.
+- **Worker → Rumpty.** `render.yaml` is the Blueprint: one background worker for `apps/worker`.
+  Secrets are declared with `sync: false`; enter their values in Rumpty. The worker idles until the
+  durable queue lands (M10).
+- **Migrations** are a manual, idempotent step from a trusted machine:
+  `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate`. CI and the deployments never migrate the live
+  database.
+
+Details: [architecture §15](docs/architecture.md#15-deployment).
+
+## Contributing (coding agents)
+
+From M7 on, each milestone is built by a coding agent on its own branch and PR, then reviewed and
+merged by the maintainer. Read [AGENTS.md](AGENTS.md) first, then [docs/spec.md](docs/spec.md)
+(§19 rules), [docs/milestones.md](docs/milestones.md) and the implementation log's "resume here".
+PR descriptions follow [the template](.github/pull_request_template.md).
+
 ## Documentation
+
+- [Product specification](docs/spec.md)
+- [Milestones and owner decisions](docs/milestones.md)
 
 - [Architecture](docs/architecture.md)
 - [API](docs/api.md)

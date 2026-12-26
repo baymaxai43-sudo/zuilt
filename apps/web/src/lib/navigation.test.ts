@@ -29,8 +29,9 @@ describe('main navigation (spec §4.2)', () => {
   });
 
   it('accepts known section slugs only', () => {
-    expect(isSectionSlug('agent')).toBe(true);
+    expect(isSectionSlug('opportunities')).toBe(true);
     for (const bad of [
+      'agent',
       'campaigns',
       'cv-library',
       'profile',
@@ -57,6 +58,9 @@ describe('main navigation (spec §4.2)', () => {
     expect(isActiveNavItem(campaigns, '/app/campaignsx')).toBe(false);
     expect(campaigns).toMatchObject({ href: '/app/campaigns', available: true });
     expect(isActiveNavItem(campaigns, '/app/campaigns/new')).toBe(true);
+    const agent = NAV_ITEMS[1]!;
+    expect(agent).toMatchObject({ href: '/app/agent', available: true });
+    expect(isActiveNavItem(agent, '/app/agent/123')).toBe(true);
     const cvLibrary = NAV_ITEMS[3]!;
     expect(cvLibrary).toMatchObject({ href: '/app/cv-library', available: true });
     expect(isActiveNavItem(cvLibrary, '/app/profile')).toBe(true);

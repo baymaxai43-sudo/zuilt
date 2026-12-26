@@ -152,3 +152,154 @@ describe('GeminiProvider.generate (HTTP adapter, injected fetch — no live call
     });
   });
 });
+
+describe('GeminiProvider tool calling (injected fetch — no live call)', () => {
+  const key = 'test-key-not-real-0000000';
+  const ok = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  const tools = [
+    {
+      name: 'list_cvs',
+      description: 'List CVs',
+      parameters: { type: 'OBJECT', properties: { limit: { type: 'INTEGER' } } },
+    },
+  ];
+
+  it('declares tools, returns function calls with their signatures, ignores thoughts', async () => {
+    let sent: Record<string, unknown> = {};
+    const provider = new GeminiProvider({
+      apiKey: key,
+      model: 'gemini-test',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init.body));
+        return ok({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'thinking about it', thought: true },
+                  {
+                    functionCall: { name: 'list_cvs', args: { limit: 3 } },
+                    thoughtSignature: 'sig-1',
+                  },
+                ],
+              },
+              finishReason: 'STOP',
+            },
+          ],
+        });
+      },
+    });
+    const result = await provider.generate({
+      messages: [{ role: 'user', content: 'which CVs?' }],
+      tools,
+    });
+    expect(result.toolCalls).toEqual([
+      { name: 'list_cvs', args: { limit: 3 }, signature: 'sig-1' },
+    ]);
+    expect(result.text).toBe('');
+    expect(sent.tools).toEqual([{ functionDeclarations: tools }]);
+    expect(sent.toolConfig).toEqual({ functionCallingConfig: { mode: 'AUTO' } });
+  });
+
+  it('sends tool calls and grouped tool results back in Gemini format', async () => {
+    let sent: { contents?: unknown } = {};
+    const provider = new GeminiProvider({
+      apiKey: key,
+      model: 'gemini-test',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init.body));
+        return ok({
+          candidates: [{ content: { parts: [{ text: 'done' }] }, finishReason: 'STOP' }],
+        });
+      },
+    });
+    await provider.generate({
+      messages: [
+        { role: 'user', content: 'q' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { name: 'list_cvs', args: {}, signature: 's' },
+            { name: 'get_profile', args: { x: 1 } },
+          ],
+        },
+        { role: 'tool', toolName: 'list_cvs', content: '{"cvs":[]}' },
+        { role: 'tool', toolName: 'get_profile', content: '[1,2]' },
+      ],
+      tools,
+    });
+    expect(sent.contents).toEqual([
+      { role: 'user', parts: [{ text: 'q' }] },
+      {
+        role: 'model',
+        parts: [
+          { functionCall: { name: 'list_cvs', args: {} }, thoughtSignature: 's' },
+          { functionCall: { name: 'get_profile', args: { x: 1 } } },
+        ],
+      },
+      {
+        role: 'user',
+        parts: [
+          { functionResponse: { name: 'list_cvs', response: { cvs: [] } } },
+          { functionResponse: { name: 'get_profile', response: { result: [1, 2] } } },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses tools combined with structured output, bad tool names and bad calls', async () => {
+    const provider = new GeminiProvider({
+      apiKey: key,
+      model: 'gemini-test',
+      fetch: async () =>
+        ok({
+          candidates: [
+            { content: { parts: [{ functionCall: { name: 'bad name!' } }] }, finishReason: 'STOP' },
+          ],
+        }),
+    });
+    await expect(
+      provider.generate({
+        messages: [{ role: 'user', content: 'x' }],
+        tools,
+        responseSchema: { type: 'OBJECT' },
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(
+      provider.generate({
+        messages: [{ role: 'user', content: 'x' }],
+        tools: [{ name: 'no spaces allowed', description: 'd' }],
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(
+      provider.generate({ messages: [{ role: 'tool', content: '{}' }], tools }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(
+      provider.generate({ messages: [{ role: 'user', content: 'x' }], tools }),
+    ).rejects.toMatchObject({ reason: 'ai_bad_tool_call' });
+  });
+
+  it('ignores function calls when no tools were offered', async () => {
+    const provider = new GeminiProvider({
+      apiKey: key,
+      model: 'gemini-test',
+      fetch: async () =>
+        ok({
+          candidates: [
+            {
+              content: { parts: [{ text: 'hi' }, { functionCall: { name: 'list_cvs' } }] },
+              finishReason: 'STOP',
+            },
+          ],
+        }),
+    });
+    const result = await provider.generate({ messages: [{ role: 'user', content: 'x' }] });
+    expect(result.toolCalls).toBeUndefined();
+    expect(result.text).toBe('hi');
+  });
+});

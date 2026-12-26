@@ -794,13 +794,32 @@ function ContextRow({
             <p className="whitespace-pre-line text-sm">{entry.body}</p>
             <p className="mt-1 text-xs text-muted">
               {optionLabel(entry.kind)} ·{' '}
-              {entry.source === 'user' ? 'Added by you' : 'Suggested by the assistant'}
+              {entry.source === 'user'
+                ? 'Added by you'
+                : entry.verificationStatus === 'ai_inferred_unverified'
+                  ? 'Unverified suggestion from the assistant — not used until confirmed'
+                  : 'Suggested by the assistant, confirmed'}
               {entry.reviewAfter ? ` · review after ${entry.reviewAfter.slice(0, 10)}` : ''}
             </p>
+            {entry.evidence ? (
+              <p className="mt-1 text-xs text-muted">From your words: “{entry.evidence}”</p>
+            ) : null}
             {error ? <Alert>{error}</Alert> : null}
           </div>
           {editable ? (
             <div className="flex shrink-0 gap-1">
+              {entry.verificationStatus === 'ai_inferred_unverified' ? (
+                <Button
+                  variant="secondary"
+                  onClick={async () => {
+                    const res = await api(`${base}/${entry.id}/confirm`, { body: {} });
+                    if (!res.ok) return setError(res.error.message);
+                    router.refresh();
+                  }}
+                >
+                  Confirm
+                </Button>
+              ) : null}
               <Button variant="ghost" onClick={() => setEditing(true)}>
                 Edit
               </Button>

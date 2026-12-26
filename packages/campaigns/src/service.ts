@@ -389,6 +389,8 @@ export interface CampaignContextView {
   source: 'user' | 'agent';
   verificationStatus: 'user_provided' | 'ai_inferred_unverified' | 'user_verified';
   confidence: number | null;
+  /** For assistant suggestions: the quote from the user's own message that supports it. */
+  evidence: string | null;
   scope: 'campaign';
   reviewAfter: string | null;
   createdBy: string | null;
@@ -404,6 +406,7 @@ interface ContextRow {
   source: CampaignContextView['source'];
   verification_status: CampaignContextView['verificationStatus'];
   confidence: string | null;
+  evidence: string | null;
   review_after: Date | null;
   created_by: string | null;
   created_at: Date;
@@ -418,6 +421,7 @@ const toContext = (r: ContextRow): CampaignContextView => ({
   source: r.source,
   verificationStatus: r.verification_status,
   confidence: r.confidence === null ? null : Number(r.confidence),
+  evidence: r.evidence ?? null,
   scope: 'campaign',
   reviewAfter: iso(r.review_after),
   createdBy: r.created_by,
@@ -476,6 +480,20 @@ export async function updateCampaignContext(
     (tx) => tx`select private.update_campaign_context(${entryId}, ${input.kind ?? null},
                  ${input.body ?? null}, ${reviewDate(input.reviewAfter)}, ${input.reviewAfter === null})`,
   );
+  return contextInCampaign(sql, actor, campaignId, entryId);
+}
+
+/** Confirm an assistant suggestion as-is (it becomes user_verified; audited). */
+export async function confirmCampaignContext(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  campaignId: string,
+  entryId: string,
+): Promise<CampaignContextView> {
+  await getCampaign(sql, actor, workspaceId, campaignId);
+  await contextInCampaign(sql, actor, campaignId, entryId);
+  await call(sql, actor, (tx) => tx`select private.confirm_campaign_context(${entryId})`);
   return contextInCampaign(sql, actor, campaignId, entryId);
 }
 

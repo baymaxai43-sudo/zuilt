@@ -21,7 +21,8 @@ export type CampaignErrorReason =
   | 'invalid_campaign_cvs'
   | 'invalid_context'
   | 'invalid_automation'
-  | 'automation_forbidden';
+  | 'automation_forbidden'
+  | 'context_not_unverified';
 
 const REASONS: Record<CampaignErrorReason, { code: ErrorCode; message: string }> = {
   campaign_not_found: { code: 'NOT_FOUND', message: 'Campaign not found.' },
@@ -59,6 +60,10 @@ const REASONS: Record<CampaignErrorReason, { code: ErrorCode; message: string }>
   automation_forbidden: {
     code: 'FORBIDDEN',
     message: 'Only workspace owners and admins can let ZUILT act without asking.',
+  },
+  context_not_unverified: {
+    code: 'CONFLICT',
+    message: 'Only unconfirmed suggestions from the assistant can be confirmed.',
   },
   invalid_automation: {
     code: 'VALIDATION_ERROR',

@@ -9,19 +9,46 @@
  * fallback chain: if Gemini is unavailable the call fails with a typed error;
  * it is never silently retried against another vendor.
  *
- * M4 status: `GeminiProvider.generate()` performs real `generateContent` calls
- * (structured JSON output via `responseSchema`). It has not been exercised against
- * the live API yet because no GEMINI_API_KEY was provided (docs/deferred.md); its
- * request/response handling is unit-tested with an injected `fetch`.
+ * Status: `GeminiProvider.generate()` performs real `generateContent` calls with
+ * structured JSON output (`responseSchema`, M4) and function/tool calling (`tools`,
+ * M6). It has not been exercised against the live API yet because no GEMINI_API_KEY
+ * was provided (docs/deferred.md); its request/response handling is unit-tested with
+ * an injected `fetch`.
  */
 import type { AiProviderName, ServerEnv } from '@zuilt/config';
 import { AppError, ConfigError } from '@zuilt/errors';
 
 export type AiRole = 'system' | 'user' | 'assistant' | 'tool';
 
+/** A function call the model asked for (tool calling). */
+export interface AiToolCall {
+  name: string;
+  args: Record<string, unknown>;
+  /**
+   * Opaque provider token that must be sent back with the call in the next request
+   * (Gemini "thought signatures"). Never shown to users.
+   */
+  signature?: string;
+}
+
+/**
+ * One turn of a model conversation.
+ *  - `assistant` messages may carry the tool calls the model made (`toolCalls`).
+ *  - `tool` messages carry one tool's result: `toolName` names it and `content` is the
+ *    JSON-encoded result object.
+ */
 export interface AiMessage {
   role: AiRole;
   content: string;
+  toolCalls?: AiToolCall[];
+  toolName?: string;
+}
+
+/** A tool the model may call. `parameters` uses the same schema subset as structured output. */
+export interface AiToolDeclaration {
+  name: string;
+  description: string;
+  parameters?: AiResponseSchema;
 }
 
 /**
@@ -34,6 +61,12 @@ export interface GenerateRequest {
   messages: AiMessage[];
   /** JSON schema for structured output. When set the model must answer with JSON. */
   responseSchema?: AiResponseSchema;
+  /**
+   * Tools the model may call. Cannot be combined with `responseSchema` (the provider
+   * does not support both in one request): run a tool phase first, then a structured
+   * call with the tool results in `messages`.
+   */
+  tools?: AiToolDeclaration[];
   temperature?: number;
   maxOutputTokens?: number;
   /** Abort long generations (e.g. worker shutdown). */
@@ -44,6 +77,8 @@ export interface GenerateResult {
   text: string;
   /** Parsed structured output when a responseSchema was supplied. */
   data?: unknown;
+  /** Tool calls the model asked for (only when `tools` were supplied). */
+  toolCalls?: AiToolCall[];
   usage?: { inputTokens: number; outputTokens: number };
   provider: AiProviderName;
   model: string;
@@ -72,10 +107,68 @@ export interface GeminiConfig {
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const MODEL_NAME = /^[A-Za-z0-9._-]{1,100}$/;
+const TOOL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
+
+type GeminiContent = { role: 'user' | 'model'; parts: Record<string, unknown>[] };
+
+function parseToolResult(content: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(content);
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      return value as Record<string, unknown>;
+    }
+    return { result: value };
+  } catch {
+    return { result: content };
+  }
+}
+
+/** Map provider-neutral messages onto Gemini `contents` (consecutive tool results share one turn). */
+export function toGeminiContents(messages: AiMessage[]): GeminiContent[] {
+  const contents: GeminiContent[] = [];
+  for (const m of messages) {
+    if (m.role === 'system') continue;
+    if (m.role === 'tool') {
+      if (!m.toolName || !TOOL_NAME.test(m.toolName)) {
+        throw new AppError('BAD_REQUEST', 'A tool result is missing its tool name.');
+      }
+      const part = {
+        functionResponse: { name: m.toolName, response: parseToolResult(m.content) },
+      };
+      const last = contents.at(-1);
+      if (last && last.role === 'user' && last.parts.every((p) => 'functionResponse' in p)) {
+        last.parts.push(part);
+      } else {
+        contents.push({ role: 'user', parts: [part] });
+      }
+      continue;
+    }
+    if (m.role === 'assistant') {
+      const parts: Record<string, unknown>[] = m.content ? [{ text: m.content }] : [];
+      for (const call of m.toolCalls ?? []) {
+        parts.push({
+          functionCall: { name: call.name, args: call.args },
+          ...(call.signature ? { thoughtSignature: call.signature } : {}),
+        });
+      }
+      if (parts.length > 0) contents.push({ role: 'model', parts });
+      continue;
+    }
+    contents.push({ role: 'user', parts: [{ text: m.content }] });
+  }
+  return contents;
+}
+
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+  thoughtSignature?: string;
+  functionCall?: { name?: string; args?: Record<string, unknown> };
+}
 
 interface GeminiResponse {
   candidates?: {
-    content?: { parts?: { text?: string }[] };
+    content?: { parts?: GeminiPart[] };
     finishReason?: string;
   }[];
   promptFeedback?: { blockReason?: string };
@@ -118,13 +211,14 @@ export class GeminiProvider implements AiProvider {
     }
     if (!MODEL_NAME.test(this.model)) throw new ConfigError('GEMINI_MODEL is not a valid name.');
 
+    if (request.tools?.length && request.responseSchema) {
+      throw new AppError('BAD_REQUEST', 'Tools and structured output cannot be combined.');
+    }
+    for (const tool of request.tools ?? []) {
+      if (!TOOL_NAME.test(tool.name)) throw new AppError('BAD_REQUEST', 'Invalid tool name.');
+    }
     const system = request.messages.filter((m) => m.role === 'system').map((m) => m.content);
-    const contents = request.messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      }));
+    const contents = toGeminiContents(request.messages);
     if (contents.length === 0) throw new AppError('BAD_REQUEST', 'No prompt content.');
 
     const body: Record<string, unknown> = {
@@ -138,6 +232,18 @@ export class GeminiProvider implements AiProvider {
       },
     };
     if (system.length > 0) body.systemInstruction = { parts: [{ text: system.join('\n\n') }] };
+    if (request.tools?.length) {
+      body.tools = [
+        {
+          functionDeclarations: request.tools.map((t) => ({
+            name: t.name,
+            description: t.description,
+            ...(t.parameters ? { parameters: t.parameters } : {}),
+          })),
+        },
+      ];
+      body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
+    }
 
     const timeout = AbortSignal.timeout(this.#timeoutMs);
     const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
@@ -190,10 +296,36 @@ export class GeminiProvider implements AiProvider {
     if (finish === 'MAX_TOKENS' && request.responseSchema) {
       throw new AiProviderError('ai_truncated', 'The AI answer was cut off.');
     }
-    const text = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('');
-    if (text.length === 0) throw new AiProviderError('ai_empty', 'The AI provider sent no text.');
+    const parts = candidate?.content?.parts ?? [];
+    const text = parts
+      .filter((p) => !p.thought)
+      .map((p) => p.text ?? '')
+      .join('');
+    const toolCalls: AiToolCall[] = [];
+    if (request.tools?.length) {
+      for (const p of parts) {
+        if (!p.functionCall) continue;
+        const name = p.functionCall.name;
+        if (typeof name !== 'string' || !TOOL_NAME.test(name)) {
+          throw new AiProviderError(
+            'ai_bad_tool_call',
+            'The AI provider sent an invalid tool call.',
+          );
+        }
+        const args = p.functionCall.args;
+        toolCalls.push({
+          name,
+          args: typeof args === 'object' && args !== null && !Array.isArray(args) ? args : {},
+          ...(p.thoughtSignature ? { signature: p.thoughtSignature } : {}),
+        });
+      }
+    }
+    if (text.length === 0 && toolCalls.length === 0) {
+      throw new AiProviderError('ai_empty', 'The AI provider sent no text.');
+    }
 
     const result: GenerateResult = { text, provider: this.name, model: this.model };
+    if (toolCalls.length > 0) result.toolCalls = toolCalls;
     if (payload.usageMetadata) {
       result.usage = {
         inputTokens: payload.usageMetadata.promptTokenCount ?? 0,
