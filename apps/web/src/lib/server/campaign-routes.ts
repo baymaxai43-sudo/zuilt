@@ -9,6 +9,7 @@ import {
   createCampaign,
   createCampaignInput,
   deleteCampaign,
+  confirmCampaignContext,
   deleteCampaignContext,
   deleteCampaignFact,
   deleteCampaignInput,
@@ -171,6 +172,15 @@ export function createCampaignRoutes(services: WebServices) {
       const { actor, sql, workspaceId, campaignId } = await campaignScope(ctx);
       await deleteCampaignContext(sql, actor, workspaceId, campaignId, idParam(ctx.params.entryId));
       return { data: { deleted: true } };
+    }),
+
+    confirmCampaignContext: route<CampaignParams & { entryId: string }>(async (ctx) => {
+      const { actor, sql, workspaceId, campaignId } = await campaignScope(ctx);
+      const entryId = idParam(ctx.params.entryId);
+      await readJson(ctx.request, emptyInput);
+      return {
+        data: { entry: await confirmCampaignContext(sql, actor, workspaceId, campaignId, entryId) },
+      };
     }),
 
     addCampaignFact: route<CampaignParams>(async (ctx) => {

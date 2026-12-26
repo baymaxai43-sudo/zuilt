@@ -7,7 +7,7 @@ import type { Route } from 'next';
  */
 
 export type SectionSlug =
-  'agent' | 'opportunities' | 'applications' | 'activity' | 'integrations' | 'billing';
+  'opportunities' | 'applications' | 'activity' | 'integrations' | 'billing';
 
 export interface NavItem {
   label: string;
@@ -24,13 +24,6 @@ export interface UpcomingSection {
 }
 
 export const UPCOMING_SECTIONS: Record<SectionSlug, UpcomingSection> = {
-  agent: {
-    slug: 'agent',
-    label: 'Agent',
-    milestone: 'M6',
-    summary:
-      'The central ZUILT assistant: one conversation where you describe your goals and it asks only for the context it still needs.',
-  },
   opportunities: {
     slug: 'opportunities',
     label: 'Opportunities',
@@ -79,7 +72,8 @@ const section = (slug: SectionSlug): NavItem => ({
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Overview', href: '/app', available: true },
-  section('agent'),
+  // M6: the central assistant.
+  { label: 'Agent', href: '/app/agent' as Route, available: true },
   // M5: Campaigns.
   { label: 'Campaigns', href: '/app/campaigns' as Route, available: true },
   // M4: CV Library (with the Professional Profile at /app/profile).

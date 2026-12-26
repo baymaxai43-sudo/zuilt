@@ -17,6 +17,7 @@ export {
   type ExtractedFact,
   type ExtractedProject,
 } from './extraction/structure';
+export { GroundingIndex, normaliseForMatch, clampConfidence } from './extraction/grounding';
 export { isPublicAddress } from './portfolio/ip';
 export {
   normalisePortfolioUrl,

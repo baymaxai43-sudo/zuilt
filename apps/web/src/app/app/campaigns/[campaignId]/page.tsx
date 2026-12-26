@@ -57,6 +57,14 @@ export default async function CampaignPage({ params }: Props) {
           {c.targetRole}
           {targetLine(c) ? ` · ${targetLine(c)}` : ''}
         </p>
+        {c.status !== 'archived' ? (
+          <Link
+            href={`/app/agent?campaign=${c.id}` as Route}
+            className="mt-2 inline-flex text-sm font-semibold text-brand"
+          >
+            Talk to the assistant about this campaign →
+          </Link>
+        ) : null}
         <p className="mt-1 text-xs text-muted">
           Automation: {AUTOMATION_MODE_COPY[c.automation.mode].label}
           {c.automation.setAt ? ` · set ${c.automation.setAt.slice(0, 10)}` : ''}

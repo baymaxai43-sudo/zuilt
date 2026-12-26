@@ -32,7 +32,8 @@ export const VERIFICATION_STATUSES = [
 ] as const;
 export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
 
-export const FACT_SOURCES = ['user', 'cv', 'portfolio'] as const;
+/** `agent`: an unverified suggestion the assistant took from the user's own words (M6). */
+export const FACT_SOURCES = ['user', 'cv', 'portfolio', 'agent'] as const;
 export type FactSource = (typeof FACT_SOURCES)[number];
 
 const text = (max: number) =>

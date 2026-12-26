@@ -424,7 +424,8 @@ deleteBlockedReason: "campaign_active"|null } }`. `CampaignCv = { cvId, title, i
 currentVersion: { id, versionNumber, originalFilename } | null }` (campaigns use each CV's newest
 uploaded version). `ContextEntry = { id, campaignId, kind: note|preference|constraint, body, source:
 user|agent, verificationStatus: user_provided|ai_inferred_unverified|user_verified, confidence,
-scope: "campaign", reviewAfter, createdBy, createdAt, updatedAt }`.
+evidence (M6: quote from the user's own words, agent entries only), scope: "campaign", reviewAfter,
+createdBy, createdAt, updatedAt }`.
 
 ### `GET | POST /api/workspaces/:workspaceId/campaigns`
 
@@ -491,6 +492,68 @@ Body `{}`. Explicitly copies the fact's value into the professional identity as 
 fact (the campaign fact stays). `200 { profileFactId }`; an identical identity fact → `409
 fact_exists`. Never happens automatically.
 
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/context/:entryId/confirm` (M6)
+
+Body `{}`. Confirms an assistant suggestion (`verificationStatus: ai_inferred_unverified`) as-is →
+`200 { entry }` with `user_verified`. Anything else → `409 context_not_unverified`. Any member.
+
+## Central agent (M6)
+
+All routes are **auth + member** of `:workspaceId`. A conversation is visible only to the member who
+started it: anyone else (including other members) gets `404 conversation_not_found`. New
+`details.reason` values: `conversation_not_found`, `clarification_not_found` (404);
+`clarification_closed`, `agent_busy` (409, plus `campaign_archived`, `limit_reached`, `cv_not_ready`);
+`invalid_conversation`, `invalid_message`, `invalid_clarification`, `invalid_answer`,
+`invalid_proposal` (400); `rate_limited`, `workspace_rate_limited` (**429 `RATE_LIMITED`**). Limits:
+200 conversations per member per workspace, 2000 messages per conversation, messages ≤4000 chars,
+answers ≤2000 chars. AI rate limits: 6 turns/minute and 100/24 h per user per workspace, 500/24 h
+per workspace, one turn at a time per conversation (only turns that call the AI count).
+
+**Types.** `Conversation = { id, workspaceId, title, campaign: { id, name, status } | null,
+messageCount, lastMessageAt, createdAt }`. `Message = { id, role: user|assistant, kind:
+text|reply|notice, content, generatedBy: user|ai|rules|system, payload, createdAt }` — `payload` may
+hold `assessment`, `objective`, `intent`, `aiNotedGaps`, `references: {type, id}[]`, `toolsUsed`,
+`proposalIds`, `droppedSuggestions`, `failure`, `aiConfigured`. `Clarification = { id, key, label,
+question, reason, answerType: text|choice, options: {value, label}[], saveTarget:
+campaign_context|campaign_cv|profile_fact, savesTo (plain words), blocking, generatedBy: rules|ai,
+status: open|answered|dismissed, answer, askedInMessageId, answeredAt, createdAt }`. `Suggestion = {
+id, target: campaign_context|profile_fact, text, evidence, confidence, status:
+unverified|confirmed|rejected|removed, messageId }`. `Requirement = { key, label, status:
+satisfied|missing|contradictory, blocking, detail }`. `ConversationDetail = { conversation,
+messages, clarifications, suggestions, assessment: { requirements, blocked }, aiConfigured }`.
+
+### `GET /api/workspaces/:workspaceId/agent/status`
+
+`200 { aiConfigured, rateLimits: { perUserPerMinute, perUserPerDay, perWorkspacePerDay } }`.
+
+### `GET | POST /api/workspaces/:workspaceId/agent/conversations`
+
+GET (`?campaignId=` optional) → `200 { conversations, aiConfigured }` (the caller's own). POST body
+`{ campaignId?: uuid | null, title? }` → `201 { conversation }` (archived campaign → `409`).
+
+### `GET | PATCH | DELETE /api/workspaces/:workspaceId/agent/conversations/:conversationId`
+
+GET → `200 ConversationDetail`. PATCH `{ title }` → `200 { conversation }`. DELETE → `200 { deleted:
+true }` (messages go; answered questions stay so the scope remembers them).
+
+### `POST /api/workspaces/:workspaceId/agent/conversations/:conversationId/messages`
+
+Body `{ content }` → `201 { outcome, ...ConversationDetail }`. `outcome.status`: `replied` (AI reply
+stored), `not_configured` (no AI key: the message and a rules notice are stored, rule questions
+asked), `failed` (`reason` such as `ai_timeout`, `ai_bad_output`; an honest notice is stored).
+`429` when rate limited (nothing stored), `409 agent_busy`, `409 campaign_archived`.
+
+### `POST …/conversations/:conversationId/clarifications/:clarificationId/answer` · `…/dismiss`
+
+Answer body `{ answer }` (for `choice`, one of the option values) → `200 { saved: { target, recordId
+}, ...ConversationDetail }`. Saved at the conversation's scope as user-provided data:
+`campaign_context` → a context entry "`<label>: <answer>`"; `campaign_cv` → the CV is added to the
+campaign and made primary; `profile_fact` → a profile fact (`name`, `headline` or
+`career_preference`). Only the conversation's owner can answer. Dismiss body `{}` → `200
+ConversationDetail` (the question is not asked again in this conversation). Unverified profile
+suggestions from workspace chats are reviewed with the existing
+`POST …/profile/facts/:factId/review`.
+
 ### Any other `/api/*`
 
 `404` with error code `NOT_FOUND`.
@@ -498,7 +561,7 @@ fact_exists`. Never happens automatically.
 ## Conventions for new routes
 
 - Add the handler to `createRoutes` (`apps/web/src/lib/server/routes.ts`, or a feature module such as
-  `identity-routes.ts` / `campaign-routes.ts` spread into it) and bind it in `route.ts`;
+  `identity-routes.ts` / `campaign-routes.ts` / `agent-routes.ts` spread into it) and bind it in `route.ts`;
   it is wrapped by `createApiRoute` (envelope, request id, cookies, same-origin check).
 - Get identity with `requireUser`; call `requireMembership(sql, actor, workspaceId, roles?)` before any
   workspace-scoped work; run queries through `withUserContext` so RLS applies.

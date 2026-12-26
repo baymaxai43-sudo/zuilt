@@ -1,0 +1,302 @@
+# Milestones
+
+Status of every milestone, what each must deliver and how it is judged complete (copied from
+[spec.md](spec.md) §18), plus the owner decisions already made. Keep this file current: the reviewer
+updates statuses when a milestone PR is merged.
+
+| Milestone                                       | Status                                                | PR    | Merge commit                          |
+| ----------------------------------------------- | ----------------------------------------------------- | ----- | ------------------------------------- |
+| M1 — Foundation and Architecture                | Done                                                  | PR #1 | `3590fe0`                             |
+| M2 — Authentication and Workspace Creation      | Done                                                  | PR #2 | `6444ad6`                             |
+| M3 — Workspace Management                       | Done                                                  | PR #3 | `7e6b4e6`                             |
+| M4 — Professional Identity and CV Library       | Done (live Supabase/Gemini/Firecrawl checks deferred) | PR #4 | `80993d3`                             |
+| M5 — Campaign Management                        | Done (live Supabase checks deferred)                  | PR #5 | `e39fcf7`                             |
+| M6 — Central Agent and Context Intelligence     | Done (live Supabase/Gemini checks deferred)           | PR #6 | squash merge of PR #6 (see `git log`) |
+| M7 — Agent Orchestration                        | Next                                                  | —     | —                                     |
+| M8 — Opportunity Discovery and Research         | Not started                                           | —     | —                                     |
+| M9 — Application Intelligence and Approvals     | Not started                                           | —     | —                                     |
+| M10 — Integrations and Durable Execution        | Not started                                           | —     | —                                     |
+| M11 — Credits and Billing                       | Not started                                           | —     | —                                     |
+| M12 — Analytics, Security, and Launch Readiness | Not started                                           | —     | —                                     |
+
+## Owner decisions (binding unless the owner changes them)
+
+- **Automation permission per campaign** (M5): `approval_required` — ask before every external
+  action (default); `limited` — act without asking only for allowed action types, only to allowed
+  destinations, at most a daily cap; `full` — act without asking. Only owners/admins may enable
+  `limited`/`full`. M9/M10 must call `campaignRequiresApproval` (`@zuilt/campaigns/model`) before every
+  external action, count actions per day transactionally and record the authorisation with each action.
+- **Product goal for M7–M8: work like an automated Jobberman.** Agents find jobs, match them to the
+  user's CV and campaign, tailor applications and apply — within the campaign's automation permission.
+- **Hosting:** web app on **Vercel** (Root Directory `apps/web`, Next.js); only the **worker on Rumpty**
+  via the Blueprint `render.yaml`. Migrations are a manual step; CI never touches the live database.
+- **AI:** Gemini only (`GEMINI_API_KEY`, `GEMINI_MODEL`, default `gemini-2.5-flash`) behind the
+  `AiProvider` abstraction; no fallback provider. Never name the model's company in user-facing copy.
+  Without a key, features say "not configured" — never fake AI output.
+- **Queue:** Postgres-backed durable queue preferred (no Redis).
+- **Rate limiting** on every AI-calling endpoint (per user and per workspace). M6 does this in SQL
+  (`private.begin_ai_call`, ledger `ai_usage_events`); new AI features must use the same ledger.
+- **Merging:** the owner approved merging each of M5–M10 once CI is green. From M7 a coding agent
+  opens each milestone PR; Hark reviews and merges.
+
+## M1 — Foundation and Architecture
+
+Status: **Done** — PR #1
+
+**Deliver**
+
+- Repository structure.
+- Application configuration.
+- Database foundation.
+- Environment variable validation.
+- API structure.
+- Logging.
+- Error handling.
+- CI checks.
+- Architecture documentation.
+
+**Completion (success criteria)**
+
+- Applications start correctly.
+- Database connects.
+- Migrations run.
+- Type checks and linting pass.
+- No secrets are committed.
+
+## M2 — Authentication and Workspace Creation
+
+Status: **Done** — PR #2
+
+**Deliver**
+
+- Registration.
+- Login.
+- Logout.
+- Session management.
+- Workspace creation.
+- Workspace invitations.
+- Initial onboarding.
+
+**Completion (success criteria)**
+
+- New users can register.
+- Users without workspaces must create or join one.
+- Workspace membership is validated server-side.
+
+## M3 — Workspace Management
+
+Status: **Done** — PR #3
+
+**Deliver**
+
+- Workspace dropdown.
+- Workspace switching.
+- Workspace settings.
+- Member management.
+- Role-based authorization.
+- Workspace isolation.
+
+**Completion (success criteria)**
+
+- Users can switch between workspaces.
+- Data remains isolated.
+- Unauthorized workspace access is rejected by the backend and database policies.
+
+## M4 — Professional Identity and CV Library
+
+Status: **Done (live Supabase/Gemini/Firecrawl checks deferred)** — PR #4
+
+**Deliver**
+
+- Professional profile.
+- CV upload.
+- CV extraction.
+- CV versioning.
+- Portfolio links.
+- Portfolio extraction.
+- User review and correction.
+
+**Completion (success criteria)**
+
+- Multiple CVs can be stored.
+- Extracted facts are traceable.
+- Failed extraction does not corrupt existing records.
+- Users control how professional information is reused.
+
+## M5 — Campaign Management
+
+Status: **Done (live Supabase checks deferred)** — PR #5
+
+Notes: Owner addition: per-campaign automation mode (see decisions). Delivered as recorded/audited setting; enforcement is M9/M10.
+
+**Deliver**
+
+- Campaign creation.
+- Target role and location.
+- Campaign preferences.
+- CV association.
+- Campaign-specific context.
+- Campaign lifecycle management.
+
+**Completion (success criteria)**
+
+- Campaigns are independent.
+- Each campaign has a clear target.
+- Campaign-specific CV selection works.
+- Campaign settings persist correctly.
+
+## M6 — Central Agent and Context Intelligence
+
+Status: **Done (live Supabase/Gemini checks deferred)** — PR #6
+
+Notes: Delivered with SQL rate limits on AI turns, read-only tool calling and the automation gate (`authorizeToolCall`). Also in PR #6: Rumpty Blueprint (worker only) and these handoff docs.
+
+**Deliver**
+
+- Agent chat interface.
+- Conversation persistence.
+- Context retrieval.
+- Missing-information detection.
+- Clarification questions.
+- Context storage and review.
+- Gemini integration.
+
+**Completion (success criteria)**
+
+- Agent can retrieve authorized workspace information.
+- Agent asks necessary questions.
+- Answers are saved at the correct scope.
+- Missing information is never silently fabricated.
+- Gemini is the only active test provider.
+
+## M7 — Agent Orchestration
+
+Status: **Next**
+
+Notes: Build on `packages/agent` (see implementation log "resume here"). Goal for M7–M8: work like an automated Jobberman.
+
+**Deliver**
+
+- Central orchestrator.
+- Specialist registry.
+- Task routing.
+- Specialist execution.
+- Context boundaries.
+- Progress reporting.
+
+**Completion (success criteria)**
+
+- Appropriate specialists are selected.
+- Specialists operate in the background.
+- User sees central assistant activity.
+- Failed specialists do not crash unrelated tasks.
+
+## M8 — Opportunity Discovery and Research
+
+Status: **Not started**
+
+Notes: Jobberman-style discovery: find real jobs for each campaign, de-duplicate, match against the campaign CV and verified profile.
+
+**Deliver**
+
+- Search integration.
+- Opportunity ingestion.
+- Normalization.
+- Deduplication.
+- Company research.
+- Campaign-based matching.
+
+**Completion (success criteria)**
+
+- Real opportunity sources are recorded.
+- Duplicate opportunities are detected.
+- Matching explanations are available.
+- Invalid or unverifiable listings are handled safely.
+
+## M9 — Application Intelligence and Approvals
+
+Status: **Not started**
+
+Notes: Must enforce the automation permission via `campaignRequiresApproval` before any external action; tailor applications to the campaign and CV.
+
+**Deliver**
+
+- CV tailoring.
+- Cover letter generation.
+- Application drafting.
+- Communication drafting.
+- Approval interface.
+- Application tracking.
+
+**Completion (success criteria)**
+
+- Applications use the correct campaign context.
+- Generated claims are grounded in user information.
+- External actions require authorization.
+- Approval and rejection are auditable.
+
+## M10 — Integrations and Durable Execution
+
+Status: **Not started**
+
+Notes: Postgres-backed durable queue (no Redis) in the worker on Rumpty; must enforce the automation permission inside the execution transaction.
+
+**Deliver**
+
+- OAuth integrations.
+- Email connectivity.
+- Background queue.
+- Durable execution.
+- Retry mechanisms.
+- Follow-up management.
+- Execution recovery.
+
+**Completion (success criteria)**
+
+- Jobs survive application restarts.
+- Duplicate actions are prevented.
+- Failed jobs can recover.
+- External integrations are permission-controlled.
+
+## M11 — Credits and Billing
+
+Status: **Not started**
+
+**Deliver**
+
+- Credit ledger.
+- Usage tracking.
+- Plans.
+- Payment integration.
+- Billing history.
+- Transactional deductions.
+
+**Completion (success criteria)**
+
+- Credits are deducted accurately.
+- Duplicate charges are prevented.
+- Payment status is reconciled.
+- Users can inspect their usage.
+
+## M12 — Analytics, Security, and Launch Readiness
+
+Status: **Not started**
+
+**Deliver**
+
+- Analytics.
+- Operational monitoring.
+- Security review.
+- Performance optimization.
+- Full regression testing.
+- User documentation.
+- Production readiness review.
+
+**Completion (success criteria)**
+
+- Critical authorization tests pass.
+- Workspace isolation is verified.
+- Background execution recovery is tested.
+- Payment and approval flows are verified.
+- Critical defects are resolved.
+- Deferred external-integration tests are explicitly documented.

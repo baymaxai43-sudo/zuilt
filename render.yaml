@@ -1,0 +1,43 @@
+# Rumpty Blueprint for ZUILT.
+#
+# Deploy split: the web app (apps/web) runs on Vercel; ONLY the background worker
+# (apps/worker) runs on Rumpty. This file defines that worker and nothing else.
+#
+# The worker is a skeleton until M10: it validates its environment, checks the
+# database when configured and idles (UnconfiguredJobSource yields no jobs). The
+# durable Postgres-backed queue lands in M10.
+#
+# Secrets are declared with `sync: false`: Rumpty asks for their values when the
+# Blueprint is applied. Never put secret values in this file.
+#
+# Migrations are NOT run here. Apply them manually and deliberately from a trusted
+# machine: `DATABASE_URL=... DATABASE_SSL=require pnpm db:migrate` (idempotent).
+services:
+  - type: worker
+    name: zuilt-worker
+    runtime: node
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @zuilt/worker build
+    startCommand: pnpm --filter @zuilt/worker start
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: require
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: FIRECRAWL_API_KEY
+        sync: false
+      # Required at boot by the shared environment validation when APP_ENV=production
+      # (packages/config/src/env.ts), even though the worker skeleton does not use them yet.
+      - key: APP_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
+        sync: false

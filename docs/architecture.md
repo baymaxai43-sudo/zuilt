@@ -22,18 +22,19 @@ pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/
 compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
 Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit                | Responsibility                                                                                                                                                                                                   | Depends on                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                         | —                                                 |
-| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                        | —                                                 |
-| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                | errors, zod                                       |
-| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                         | config, errors, logger, postgres                  |
-| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                      | config, errors                                    |
-| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                 | db, errors, zod                                   |
-| `@zuilt/identity`   | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                               | ai, db, errors, logger, workspaces, unpdf, fflate |
-| `@zuilt/campaigns`  | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components) | db, errors, identity, workspaces, zod             |
-| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                                                                             | all packages, `@supabase/ssr`                     |
-| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                                                                  | config, db, errors, logger                        |
+| Unit                | Responsibility                                                                                                                                                                                                                                                                                | Depends on                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                                                                                                      | —                                                            |
+| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                                                                                                     | —                                                            |
+| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                                                                                             | errors, zod                                                  |
+| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                                                                                                      | config, errors, logger, postgres                             |
+| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                                                                                                   | config, errors                                               |
+| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                                                                                              | db, errors, zod                                              |
+| `@zuilt/identity`   | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                                                                                                            | ai, db, errors, logger, workspaces, unpdf, fflate            |
+| `@zuilt/campaigns`  | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components)                                                                              | db, errors, identity, workspaces, zod                        |
+| `@zuilt/agent`      | M6: central assistant — conversations, context retrieval, rule-based missing-information checks, clarification questions, Gemini turn (tool phase + structured output), output guard (scope, grounding, references), tool registry with the automation gate; client-safe `@zuilt/agent/model` | ai, campaigns, db, errors, identity, logger, workspaces, zod |
+| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                                                                                                                                                          | all packages, `@supabase/ssr`                                |
+| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                                                                                                                                               | config, db, errors, logger                                   |
 
 ## 3. Configuration
 
@@ -259,6 +260,31 @@ workspace_not_found`) and role (`ZA403 forbidden`); `count_workspace_owners`.
 archived|restored|deleted`, `campaign.automation_changed` (from/to + limits), `campaign.cvs_changed`,
   `campaign.context_added|edited|deleted`, `campaign.fact_added|edited|deleted|promoted`.
 
+### 7.5 M6 schema (`20261227000000_central_agent.sql`)
+
+| Table                  | Purpose                                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent_conversations`  | One chat with the central assistant; `workspace_id`, optional `campaign_id` (composite FK, cascade), `owner_id`, title, message count. **Private to its owner** (RLS: owner + member).                                                                                                                 |
+| `agent_messages`       | Ordered (`seq`) messages: `role` user/assistant, `kind` text/reply/notice, `generated_by` user/ai/rules/system (checks: replies are AI and carry provider+model), JSON `payload` (≤32 KB). Owner-only RLS.                                                                                             |
+| `agent_clarifications` | Questions asked (key, label, question, reason, `answer_type` text/choice + options), where the answer is saved (`save_target` campaign_context / campaign_cv / profile_fact — must match the scope), status, answer and the saved record ids. Member-visible; answered only by the conversation owner. |
+| `ai_usage_events`      | One row per AI turn: provider, model, status, failure reason, AI calls, tokens. The rate-limit ledger; survives conversation deletion. Users see only their own rows.                                                                                                                                  |
+
+- `campaign_context` gains `evidence` and `agent_message_id` (only for `source = 'agent'`).
+- `professional_facts.source` gains `agent` (workspace-chat suggestions; always
+  `ai_extracted_unverified` with confidence and evidence; joins the existing review queue).
+- Write path (granted to `authenticated` only): `create/rename/delete_agent_conversation`,
+  `append_agent_message`, `begin_ai_call` (rate limits + one turn per conversation),
+  `finish_ai_call`, `add_agent_clarifications` (skips keys open/dismissed here or answered in the
+  scope with a live record), `answer_agent_clarification` (saves at the scope as **user-provided**
+  data), `dismiss_agent_clarification`, `add_agent_proposals` (AI replies only; evidence required;
+  stores unverified records and lists their ids in the reply payload), `confirm_campaign_context`.
+  Internal: `lock_agent_conversation` (owner + membership + archived-campaign check).
+- Rate limits (SQL, per user per workspace): 6 AI turns/minute, 100/24 h; 500/24 h per workspace;
+  `agent_busy` while a turn started <2 min ago is unfinished. Serialised with an advisory lock.
+- Audit: `agent.conversation_created|renamed|deleted`, `agent.clarification_answered|dismissed`,
+  `campaign.context_added` (via clarification), `campaign.context_suggested|confirmed`,
+  `profile.fact_added` (via clarification), `profile.fact_suggested`.
+
 ## 8. Health
 
 `GET /api/health` = liveness + readiness. The probe runs `select 1` and reads the latest applied
@@ -281,7 +307,15 @@ Since M4 `GeminiProvider.generate()` calls `POST /v1beta/models/<model>:generate
 `ai_timeout`, `ai_unreachable`, `ai_rate_limited`, `ai_unauthorized`, `ai_http_error`, `ai_blocked`
 (safety/finish reasons), `ai_truncated`, `ai_empty`, `ai_bad_json`. Response bodies of failed calls are
 discarded unread. The HTTP handling is unit-tested with an injected `fetch`; **no live call has been
-made yet** (no key; see deferred.md). Tool calling arrives with the agent (M6/M7).
+made yet** (no key; see deferred.md).
+
+**Tool calling (M6).** `GenerateRequest.tools` (name, description, parameter schema) becomes
+`tools[].functionDeclarations` with `functionCallingConfig: AUTO`; returned `functionCall` parts are
+`GenerateResult.toolCalls` (with Gemini thought signatures kept and sent back). Assistant messages
+carry `toolCalls`; `tool` messages carry one result (`toolName`, JSON content) and consecutive results
+are grouped into one turn. Tools and `responseSchema` cannot be combined in one request, so the agent
+runs a tool phase and then one structured call. Thought parts are never treated as answer text.
+`@zuilt/ai/testing` exports `TestOnlyScriptedAiProvider` for tests (never used in app code).
 
 ## 10. Worker
 
@@ -482,6 +516,46 @@ decide whether to re-confirm automation set by a user who has since lost owner/a
 **Card counters.** Opportunities (M8), applications prepared (M9) and last execution (M7) are `null`
 and shown as "not tracked yet".
 
+## 11d. Central agent and context intelligence (M6)
+
+Code: `packages/agent` (`context.ts`, `assessment.ts`, `output.ts`, `prompt.ts`, `tools.ts`,
+`engine.ts`, `service.ts`), `apps/web/src/lib/server/agent-routes.ts`, pages `/app/agent`,
+`/app/agent/[conversationId]`, component `agent.tsx`. Schema: §7.5.
+
+**Scopes.** A conversation is either a workspace conversation (professional identity scope) or a
+campaign conversation. Context comes from `retrieveAgentContext()` under the user's RLS: campaign
+chats read only `getCampaignContext()` for their campaign (no other campaign, no unverified identity
+suggestions); workspace chats read verified profile facts, a _count_ of pending suggestions, the CV
+library and a campaign list. Answers and suggestions are only ever saved in the conversation's own
+scope; nothing is promoted across scopes (spec §6.3).
+
+**A turn** (`sendAgentMessage`, spec §6.1): rate-limit check (`begin_ai_call`, before anything is
+stored) → store the user message → retrieve context → **rule checks** (`assessContext`: campaign CV
+selection (asks to choose when the library has CVs, spec §6.2), salary, location, work
+arrangement, target-vs-excluded industry contradiction, required skills not evidenced, verified
+profile information; workspace: name, career goal, CV, skills, pending reviews) → if no AI key, an
+honest notice (`generated_by = rules`) plus the rule questions → otherwise a read-only tool phase
+(≤2 rounds, ≤4 calls; workspace chats only offer `get_campaign_details`) and one structured call
+(`AGENT_TURN_SCHEMA`) → `sanitizeTurn` → store the reply, unverified suggestions and ≤3 questions
+(blocking first, rules before AI, no repeats) → record usage. AI failures store a notice with the
+reason and a failed usage event; nothing else is saved.
+
+**Never fabricated.** The output guard decides the save scope (never the model), keeps a suggestion
+only when its `evidence` is a verbatim quote of the user's own messages in the conversation (M4
+grounding index), stores suggestions as unverified (`ai_inferred_unverified` campaign context /
+`ai_extracted_unverified` profile facts) until a person confirms them, and drops references to ids
+the user cannot see. Clarification answers are the user's own words and are stored as
+`user_provided`. UI labels distinguish "ZUILT assistant" (AI), "ZUILT checks (rules, not AI)" and
+system notices.
+
+**Extension points for M7.** `AgentDeps.tools` takes a registry of `AgentTool`s (name, schema,
+`permission: read | external_action`, scopes = context boundary, zod input, `run`). Every call goes
+through `authorizeToolCall`, which refuses tools outside the conversation's scope and applies the
+campaign automation permission (`campaignRequiresApproval`) to external actions;
+`EXTERNAL_ACTIONS_ENABLED` is `false` in M6 so nothing external can run. Specialist agents (M7) plug
+in as tools/handlers; conversation state, assessments and usage are already persisted per campaign.
+A failing tool returns an error result to the model and never fails the turn.
+
 ## 12. Security baseline (M1)
 
 - No secrets in the repo: `.env*` ignored except `.env.example`; `pnpm check:secrets` runs in CI.
@@ -500,10 +574,11 @@ re-run to prove idempotency) → tests including DB integration tests → build 
 answers `CONFIG_ERROR` because CI has no Supabase project; M3: settings/section pages gated, cross-site
 switch refused; M4: `/app/cv-library` and `/app/profile`
 gated, cross-site CV upload refused; M5: health reports migration `20261226000000`, campaign pages
-gated, cross-site campaign creation refused). DB integration suites create and drop their own databases on the
+gated, cross-site campaign creation refused; M6: health reports `20261227000000`, `/app/agent` pages gated,
+cross-site agent message refused). DB integration suites create and drop their own databases on the
 service container.
 
-## 14. Architectural decisions (M1–M5)
+## 14. Architectural decisions (M1–M6)
 
 | Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -529,4 +604,31 @@ service container.
 | M5: campaign facts live in `professional_facts` with `scope = 'campaign'`                           | One fact model (categories, value schemas, verification) for identity and campaigns    | Identity reads/writes must filter scope; enforced in SQL and covered by tests                   |
 | M5: archived campaigns are read-only; delete only when not active; restore returns to paused        | Spec's "execution safety rules" before executions exist                                | M7/M10 extend delete/archive with running-execution checks                                      |
 | M5: automation permission recorded per campaign; enforcement deferred to M9/M10                     | Owner decision; spec §11 allows a clearly defined, safe automation permission          | `campaignRequiresApproval` is the single decision point; full/limited need owner/admin          |
+| M6: conversations private to their owner; clarifications member-visible                             | Chats are personal; answers land in shared campaign/profile records anyway             | Another member's answer satisfies the same campaign question; their chat stays private          |
+| M6: rule-based checks run with or without AI and are labelled as rules                              | Spec §6: never assume; works honestly without a key                                    | AI adds questions/suggestions on top but cannot remove a rule finding or change the save scope  |
+| M6: tool phase then structured call                                                                 | The provider cannot combine tools and `responseSchema` in one request                  | Up to 3 AI calls in a workspace turn, 1 in a campaign turn; all recorded in `ai_usage_events`   |
+| M6: rate limits in SQL on a ledger table                                                            | Works across serverless instances; deleting chats cannot reset it                      | Limits are constants in the migration (change = new migration); mirrored in `AGENT_RATE_LIMITS` |
+| M6: AI suggestions need a verbatim quote from the user's own messages                               | Same grounding rule as M4; prompt injection cannot create facts                        | Paraphrased preferences are dropped; users can still state them or answer questions             |
 | M5: `@zuilt/campaigns/model` subpath for pure rules                                                 | Client components need labels/rules without bundling the DB service                    | Keep `model.ts` free of server imports                                                          |
+
+## 15. Deployment
+
+The web app and the worker deploy separately:
+
+- **Web — Vercel.** Project Root Directory `apps/web`, framework preset Next.js; Vercel installs the
+  pnpm workspace from the repository root (frozen lockfile). Set the server variables from
+  `.env.example` in the Vercel project (`APP_ENV=production`, `APP_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL`, `DATABASE_SSL=require`, `GEMINI_API_KEY`,
+  `GEMINI_MODEL`, `FIRECRAWL_API_KEY`). Health check: `/api/health`.
+- **Worker — Rumpty.** `render.yaml` (Rumpty's Blueprint file) defines one background worker
+  (`type: worker`) for `apps/worker`: build `corepack enable && pnpm install --frozen-lockfile &&
+pnpm --filter @zuilt/worker build`, start `pnpm --filter @zuilt/worker start`, Node 22.12.0.
+  Secrets are declared `sync: false` (values are entered in Rumpty, never committed). Besides the
+  worker's own variables (`DATABASE_URL`, `DATABASE_SSL=require`, `APP_ENV=production`,
+  `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`) it declares `APP_URL`,
+  `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, because the shared environment
+  validation requires them when `APP_ENV=production` (the worker refuses to boot without them).
+  Until M10 the worker idles (`UnconfiguredJobSource`).
+- **Migrations are a manual step**, never run by CI or by either deployment:
+  `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate` from a trusted machine. The runner is
+  idempotent (applied versions are skipped).

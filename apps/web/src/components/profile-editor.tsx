@@ -302,7 +302,12 @@ export function SourceBadge({ fact }: { fact: FactView }) {
       <span className={`rounded-full px-2 py-0.5 font-medium ${status.tone}`}>{status.text}</span>
       {fact.source !== 'user' ? (
         <span>
-          from {fact.source === 'cv' ? 'CV' : 'portfolio'}
+          from{' '}
+          {fact.source === 'cv'
+            ? 'CV'
+            : fact.source === 'agent'
+              ? 'a conversation with the assistant'
+              : 'portfolio'}
           {fact.sourceLabel ? `: ${fact.sourceLabel}` : ''}
         </span>
       ) : null}
