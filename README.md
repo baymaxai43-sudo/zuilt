@@ -3,14 +3,18 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M4 done; next: M5 (Campaign Management).**
+> **Status: in development — Milestones M1–M5 done; next: M6 (Central Agent and Context Intelligence).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,
 > signed uploads, verified files, versions, deterministic text extraction, Gemini-structured
 > extraction that never invents facts) and portfolio links (SSRF-protected, robots-aware, Firecrawl).
 > AI extraction and portfolio reading report "not configured" until `GEMINI_API_KEY` /
-> `FIRECRAWL_API_KEY` are set. Campaigns and the assistant arrive in later milestones (see
+> `FIRECRAWL_API_KEY` are set. M5 adds campaigns: independent objectives with a clear target,
+> preferences, campaign-specific CV selection, campaign-scoped context and facts (never promoted
+> automatically), a lifecycle (pause, resume, archive, restore, delete) and a per-campaign automation
+> permission (ask first by default; limited or full automation only by owners/admins — recorded now,
+> enforced from M9/M10). The assistant and later sections arrive in later milestones (see
 > [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of showing data.
 
 | Milestone                                | Status                                                                                 |
@@ -19,7 +23,8 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 | M2 Authentication and workspace creation | Done                                                                                   |
 | M3 Workspace management                  | Done                                                                                   |
 | M4 Professional identity and CV library  | Done (live Supabase / Gemini / Firecrawl checks deferred)                              |
-| M5 Campaign management                   | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
+| M5 Campaign management                   | Done (live Supabase checks deferred)                                                   |
+| M6 Central agent and context             | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
 
 ## Repository layout
 
@@ -35,6 +40,7 @@ packages/
   ai/         Model provider abstraction (Gemini only, config-driven, no fallback)
   workspaces/ Workspaces, memberships, invitations, onboarding (RLS-scoped services)
   identity/   Professional facts, CV library + extraction, portfolio (SSRF-safe), storage adapter
+  campaigns/  Campaigns, CV selection, campaign context/facts, lifecycle, automation permission
 supabase/
   migrations/ SQL migrations (Supabase CLI layout)
   ci/         Vanilla-Postgres shim for CI only (Supabase roles/auth stubs)

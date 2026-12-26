@@ -50,6 +50,9 @@ importers:
       '@zuilt/ai':
         specifier: workspace:*
         version: link:../../packages/ai
+      '@zuilt/campaigns':
+        specifier: workspace:*
+        version: link:../../packages/campaigns
       '@zuilt/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -154,6 +157,34 @@ importers:
       '@zuilt/errors':
         specifier: workspace:*
         version: link:../errors
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)
+
+  packages/campaigns:
+    dependencies:
+      '@zuilt/db':
+        specifier: workspace:*
+        version: link:../db
+      '@zuilt/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@zuilt/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@zuilt/workspaces':
+        specifier: workspace:*
+        version: link:../workspaces
+      zod:
+        specifier: ^4.1.0
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

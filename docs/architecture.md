@@ -22,17 +22,18 @@ pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/
 compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
 Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit                | Responsibility                                                                                                                                                     | Depends on                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                           | —                                                 |
-| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                          | —                                                 |
-| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                  | errors, zod                                       |
-| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                           | config, errors, logger, postgres                  |
-| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                        | config, errors                                    |
-| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens   | db, errors, zod                                   |
-| `@zuilt/identity`   | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter | ai, db, errors, logger, workspaces, unpdf, fflate |
-| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                               | all packages, `@supabase/ssr`                     |
-| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                    | config, db, errors, logger                        |
+| Unit                | Responsibility                                                                                                                                                                                                   | Depends on                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                         | —                                                 |
+| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                        | —                                                 |
+| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                | errors, zod                                       |
+| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                         | config, errors, logger, postgres                  |
+| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                      | config, errors                                    |
+| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                 | db, errors, zod                                   |
+| `@zuilt/identity`   | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                               | ai, db, errors, logger, workspaces, unpdf, fflate |
+| `@zuilt/campaigns`  | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components) | db, errors, identity, workspaces, zod             |
+| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                                                                             | all packages, `@supabase/ssr`                     |
+| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                                                                  | config, db, errors, logger                        |
 
 ## 3. Configuration
 
@@ -233,6 +234,31 @@ workspace_not_found`) and role (`ZA403 forbidden`); `count_workspace_owners`.
 - Limits: 1000 facts, 100 CVs, 20 portfolio sources per workspace; 50 versions per CV; extracted text ≤
   200 000 chars; fetched page text ≤ 100 000 chars.
 
+### 7.4 M5 schema (`20261226000000_campaign_management.sql`)
+
+| Table              | Purpose                                                                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `campaigns`        | Target (role required; industry, location, arrangements, types, level), salary, company/skill lists, instructions, status, execution settings, automation permission (mode, cap, allowed actions/destinations, set by/at) |
+| `campaign_cvs`     | `(campaign_id, cv_id)` selection, `is_primary` (one per campaign, partial unique index), composite FKs to both sides                                                                                                      |
+| `campaign_context` | Campaign-scoped records (`note`/`preference`/`constraint`) with source, verification, confidence, `review_after` (§6.4)                                                                                                   |
+
+- `professional_facts` gains `campaign_id` and `scope = 'campaign'` (check: scope campaign ⇔
+  campaign_id set; composite FK `(campaign_id, workspace_id)` with cascade).
+- RLS on every new table (SELECT for members), **no write grants**. Write path:
+  `private.create_campaign`, `update_campaign` (jsonb field objects, allow-listed keys, typed parsing,
+  constraint violations → `ZA422 invalid_campaign`), `set_campaign_status`, `set_campaign_automation`,
+  `delete_campaign`, `set_campaign_cvs`, `add/update/delete_campaign_context`,
+  `add/update/delete/promote_campaign_fact`. Internal (not granted): `lock_campaign` (row lock +
+  membership + role + archived check), `lock_campaign_fact`, `check_campaign_fields`,
+  `campaign_field_keys`, `jsonb_text_list/_text_or_null/_int_or_null`, `valid_label_list`,
+  `valid_host_list`, trigger `campaign_cvs_keep_primary`.
+- The M4 functions `update/review/delete_professional_fact` are re-created to ignore campaign facts,
+  and `insert_extracted_facts` de-duplicates against identity facts only (a campaign fact never stops
+  a CV suggestion reaching the review queue, and is never promoted by it).
+- Audit: `campaign.created`, `campaign.updated` (changed field names), `campaign.paused|resumed|
+archived|restored|deleted`, `campaign.automation_changed` (from/to + limits), `campaign.cvs_changed`,
+  `campaign.context_added|edited|deleted`, `campaign.fact_added|edited|deleted|promoted`.
+
 ## 8. Health
 
 `GET /api/health` = liveness + readiness. The probe runs `select 1` and reads the latest applied
@@ -320,8 +346,8 @@ asks for. Only the anon key is used.
   and role; panel lists the user's workspaces (from memberships loaded under RLS), "+ Create
   workspace" (`/app/workspaces/new`) and "Workspace settings" for owners/admins. Escape and outside
   click close it; focus moves into the panel and back to the button.
-- **Unbuilt sections** (Agent, Campaigns, Opportunities, Applications, Activity, Integrations,
-  Billing; CV Library shipped in M4) resolve to `app/app/[section]/page.tsx`, an allow-listed page that names the
+- **Unbuilt sections** (Agent, Opportunities, Applications, Activity, Integrations, Billing; CV
+  Library shipped in M4, Campaigns in M5) resolve to `app/app/[section]/page.tsx`, an allow-listed page that names the
   milestone that delivers it and shows no data. Unknown slugs are 404.
 - **Settings** (`/app/settings`): general (rename for owners/admins, read-only otherwise), members
   (role select and remove only where the matrix allows), transfer ownership (owners), leave (disabled
@@ -337,8 +363,8 @@ Code: `packages/identity` (services and pipeline), `apps/web/src/lib/server/iden
 **Facts (spec §3.3, §6.3, §6.4).** Everything ZUILT knows about the professional identity is a
 `professional_facts` row: category + JSON value (zod schema per category, `facts.ts`), `source`
 (`user`/`cv`/`portfolio`) with a reference to the CV version or portfolio source and a source label
-that survives deletion, `scope` (`professional_identity`; `workspace` allowed; campaign scope arrives
-with M5 and nothing is promoted automatically), timestamps, `confidence` + verbatim `evidence` for AI
+that survives deletion, `scope` (`professional_identity`; `workspace` allowed; `campaign` since M5 — see §11c — and nothing is
+promoted automatically), timestamps, `confidence` + verbatim `evidence` for AI
 facts, `original_value` when a user corrected an AI value, `review_after` (review policy hook) and
 `verification_status`: `user_provided` | `ai_extracted_unverified` | `user_verified`. DB constraints
 make the combinations honest (a user fact cannot carry a confidence; an unverified fact must; only
@@ -405,9 +431,8 @@ by campaigns only when an owner/admin set `reuse_authorized` (`listReusablePortf
 hook). Without `FIRECRAWL_API_KEY` links are stored and `…/fetch` answers `503
 portfolio_fetch_not_configured`.
 
-**Campaign hook (M5).** CVs carry `target_roles` for role association. Campaign association will be a
-`campaign_cvs (campaign_id, cv_id)` join table plus campaign-scoped facts with a campaign FK; nothing in
-M4 needs to change for it. M4 work runs inside the request; the M10 worker will call the same pipeline
+**Campaign hook (M5, delivered — §11c).** CVs carry `target_roles` for role association; campaign
+association is the `campaign_cvs` join table plus campaign-scoped facts with a campaign FK. M4 work runs inside the request; the M10 worker will call the same pipeline
 functions.
 
 **Storage policies** (`storage.objects`, bucket `cv-files`, private, 10 MiB, PDF/DOCX MIME allowlist):
@@ -415,6 +440,47 @@ SELECT for members of the workspace in the path; INSERT only to the exact path o
 pending version the caller started; DELETE only for objects no live version references (after a CV is
 deleted or an upload rejected); no UPDATE. The CI shim recreates a minimal `storage` schema so these
 policies are tested on vanilla Postgres; on Supabase the migration creates the bucket and policies.
+
+## 11c. Campaigns (M5)
+
+Code: `packages/campaigns` (`model.ts` rules, `schemas.ts`, `service.ts`, `errors.ts`),
+`apps/web/src/lib/server/campaign-routes.ts`, pages `/app/campaigns`, `/app/campaigns/new`,
+`/app/campaigns/[campaignId]`, components `campaign-card.tsx`, `campaigns.tsx`. Schema: §7.4.
+
+**Independence (spec §3.4).** Every campaign row carries its own target, preferences, settings, CV
+selection, context records and campaign facts. Nothing campaign-scoped is readable through another
+campaign: services filter by `campaign_id`, SQL functions lock the campaign that owns the record, and
+the identity paths exclude `scope = 'campaign'`. `getCampaignContext()` is the single read the agent
+(M6) and application preparation (M9) should use: the campaign, its own context and facts, plus the
+identity facts it may draw on (user-provided/user-verified only; portfolio facts and confirmed
+projects only where `reuse_authorized`). Promotion of a campaign fact into the identity is an explicit,
+audited user action (`promote_campaign_fact`), never automatic (spec §6.3).
+
+**Lifecycle and execution safety.** `active ⇄ paused`, `active|paused → archived`, `archived → paused`
+(restore never resumes work by surprise). Archived campaigns are read-only in the database (every
+write locks the row and refuses `archived`). Delete needs a non-active campaign and the exact name.
+No executions exist yet; when M7/M10 add them, delete/archive must additionally refuse or cancel
+running executions inside the same locked transaction.
+
+**CV association.** `campaign_cvs` with one primary; campaigns use each CV's current version (an
+application in M9 must record the exact version it used). Deleting a CV cascades; the trigger keeps a
+primary while any CV remains selected.
+
+**Automation permission (owner request, spec §11).** `automation_mode`: `approval_required` (default)
+| `limited` (only `allowed_actions`, only to `allowed_destinations` — empty means any — at most
+`daily_cap` per day) | `full`. Only owners/admins can set `limited`/`full` (service check + DB
+`require_workspace_role`); anyone can lower to `approval_required`. Who/when is stored and every change
+audited. **M5 records the mode only.** `campaignRequiresApproval(campaign, action, usage?)` /
+`approvalDecision` (`@zuilt/campaigns/model`) is the contract for M9/M10: call it before every
+external action; it is conservative (non-active campaign, unknown action, unreadable destination or
+missing usage count → approval required). M9/M10 must additionally: count external actions per
+campaign per day transactionally (so the cap holds under concurrency), re-check the mode inside the
+execution transaction, write the approval/auto-authorisation record (spec §11: action, destination,
+payload summary, authorisation incl. "automation:<mode> set by X at T", timestamp, result), and
+decide whether to re-confirm automation set by a user who has since lost owner/admin rights.
+
+**Card counters.** Opportunities (M8), applications prepared (M9) and last execution (M7) are `null`
+and shown as "not tracked yet".
 
 ## 12. Security baseline (M1)
 
@@ -432,11 +498,12 @@ policies are tested on vanilla Postgres; on Supabase the migration creates the b
 re-run to prove idempotency) → tests including DB integration tests → build → worker smoke (`--once`)
 → web smoke (`next start`, `/api/health` must report `ok`; M2: `/login` 200, `/app` redirects, `/api/me`
 answers `CONFIG_ERROR` because CI has no Supabase project; M3: settings/section pages gated, cross-site
-switch refused; M4: health reports migration `20261225300000`, `/app/cv-library` and `/app/profile`
-gated, cross-site CV upload refused). DB integration suites create and drop their own databases on the
+switch refused; M4: `/app/cv-library` and `/app/profile`
+gated, cross-site CV upload refused; M5: health reports migration `20261226000000`, campaign pages
+gated, cross-site campaign creation refused). DB integration suites create and drop their own databases on the
 service container.
 
-## 14. Architectural decisions (M1–M4)
+## 14. Architectural decisions (M1–M5)
 
 | Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -458,3 +525,8 @@ service container.
 | M4: grounding filter after structured output                                                        | Spec: never invent facts; model output is not trusted                                  | Paraphrased descriptions are dropped (only verbatim text is kept); users can add their own      |
 | M4: portfolio suggestions are stored but are not profile data until confirmed                       | A paid fetch/extraction is not lost on reload; consent stays explicit                  | `portfolio_projects.status` and fact verification carry the distinction                         |
 | M4: own SSRF-safe client for robots.txt + Firecrawl for page content (final URL re-checked)         | Firecrawl renders JS pages; our client enforces address policy where we connect        | Firecrawl's own fetches are outside our network; only its reported final URL can be checked     |
+| M5: campaign writes take a jsonb field object with allow-listed keys                                | ~20 optional fields; partial updates without 20 positional parameters                  | Unknown keys and type errors are refused in SQL as `invalid_campaign`                           |
+| M5: campaign facts live in `professional_facts` with `scope = 'campaign'`                           | One fact model (categories, value schemas, verification) for identity and campaigns    | Identity reads/writes must filter scope; enforced in SQL and covered by tests                   |
+| M5: archived campaigns are read-only; delete only when not active; restore returns to paused        | Spec's "execution safety rules" before executions exist                                | M7/M10 extend delete/archive with running-execution checks                                      |
+| M5: automation permission recorded per campaign; enforcement deferred to M9/M10                     | Owner decision; spec §11 allows a clearly defined, safe automation permission          | `campaignRequiresApproval` is the single decision point; full/limited need owner/admin          |
+| M5: `@zuilt/campaigns/model` subpath for pure rules                                                 | Client components need labels/rules without bundling the DB service                    | Keep `model.ts` free of server imports                                                          |

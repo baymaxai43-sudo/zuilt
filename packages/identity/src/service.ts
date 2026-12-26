@@ -35,7 +35,9 @@ export interface FactView {
   sourceLabel: string | null;
   sourceCvVersionId: string | null;
   sourcePortfolioSourceId: string | null;
-  scope: 'workspace' | 'professional_identity';
+  /** `campaign` facts belong to one campaign (campaignId) and never show in the profile. */
+  scope: FactScope;
+  campaignId: string | null;
   verificationStatus: VerificationStatus;
   /** Present only for AI-extracted facts. */
   confidence: number | null;
@@ -48,7 +50,9 @@ export interface FactView {
   updatedAt: string;
 }
 
-interface FactRow {
+export type FactScope = 'workspace' | 'professional_identity' | 'campaign';
+
+export interface FactRow {
   id: string;
   category: FactCategory;
   value: Record<string, unknown>;
@@ -56,7 +60,8 @@ interface FactRow {
   source_label: string | null;
   source_cv_version_id: string | null;
   source_portfolio_source_id: string | null;
-  scope: FactView['scope'];
+  scope: FactScope;
+  campaign_id: string | null;
   verification_status: VerificationStatus;
   confidence: string | null;
   evidence: string | null;
@@ -67,7 +72,7 @@ interface FactRow {
   updated_at: Date;
 }
 
-function toFact(r: FactRow): FactView {
+export function toFact(r: FactRow): FactView {
   return {
     id: r.id,
     category: r.category,
@@ -78,6 +83,7 @@ function toFact(r: FactRow): FactView {
     sourceCvVersionId: r.source_cv_version_id,
     sourcePortfolioSourceId: r.source_portfolio_source_id,
     scope: r.scope,
+    campaignId: r.campaign_id ?? null,
     verificationStatus: r.verification_status,
     confidence: r.confidence === null ? null : Number(r.confidence),
     evidence: r.evidence,
@@ -109,7 +115,7 @@ export async function getProfile(
       select id from public.professional_identities where workspace_id = ${workspaceId}`;
     const rows = await tx<FactRow[]>`
       select * from public.professional_facts
-      where workspace_id = ${workspaceId} and rejected_at is null
+      where workspace_id = ${workspaceId} and rejected_at is null and scope <> 'campaign'
       order by category, created_at`;
     const facts = rows.map(toFact);
     return {
@@ -131,7 +137,8 @@ async function loadFact(tx: Tx, factId: string): Promise<FactView> {
 async function factInWorkspace(sql: Sql, actor: UserActor, workspaceId: string, factId: string) {
   const fact = await call(sql, actor, async (tx) => {
     const [row] = await tx<FactRow[]>`
-      select * from public.professional_facts where id = ${factId} and workspace_id = ${workspaceId}`;
+      select * from public.professional_facts
+      where id = ${factId} and workspace_id = ${workspaceId} and scope <> 'campaign'`;
     return row ? toFact(row) : null;
   });
   if (!fact) throw identityError('fact_not_found');

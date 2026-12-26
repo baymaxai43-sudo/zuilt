@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Workspace packages ship TypeScript source; Next compiles them.
   transpilePackages: [
+    '@zuilt/campaigns',
     '@zuilt/config',
     '@zuilt/errors',
     '@zuilt/logger',

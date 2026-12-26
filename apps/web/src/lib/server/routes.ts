@@ -38,6 +38,7 @@ import {
 } from '@zuilt/workspaces';
 import { createApiRoute, readJson, type ApiContext, type RouteParams } from '@/lib/api/handler';
 import { safeNextPath } from '@/lib/auth/redirects';
+import { createCampaignRoutes } from './campaign-routes';
 import { createIdentityRoutes } from './identity-routes';
 import type { WebServices } from './services';
 import {
@@ -126,6 +127,8 @@ export function createRoutes(services: WebServices) {
   return {
     // ---- M4: professional identity, CV library, portfolio (identity-routes.ts) ----
     ...createIdentityRoutes(services),
+    // ---- M5: campaigns (campaign-routes.ts) ----
+    ...createCampaignRoutes(services),
 
     // ---- Authentication ------------------------------------------------------
     register: route(async (ctx) => {
