@@ -117,6 +117,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@zuilt/agent':
+        specifier: workspace:*
+        version: link:../../packages/agent
       '@zuilt/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -129,6 +132,9 @@ importers:
       '@zuilt/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       postgres:
         specifier: ^3.4.7
         version: 3.4.11
@@ -139,6 +145,12 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.8
+      '@zuilt/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
+      '@zuilt/workspaces':
+        specifier: workspace:*
+        version: link:../../packages/workspaces
       tsup:
         specifier: ^8.5.0
         version: 8.5.1(jiti@2.7.0)(postcss@8.5.35)(tsx@4.23.16)(typescript@5.9.3)

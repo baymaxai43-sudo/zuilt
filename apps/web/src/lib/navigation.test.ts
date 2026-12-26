@@ -64,5 +64,8 @@ describe('main navigation (spec §4.2)', () => {
     const cvLibrary = NAV_ITEMS[3]!;
     expect(cvLibrary).toMatchObject({ href: '/app/cv-library', available: true });
     expect(isActiveNavItem(cvLibrary, '/app/profile')).toBe(true);
+    const activity = NAV_ITEMS.find((i) => i.label === 'Activity')!;
+    expect(activity).toMatchObject({ href: '/app/activity', available: true });
+    expect(isSectionSlug('activity')).toBe(false);
   });
 });

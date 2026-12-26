@@ -13,7 +13,7 @@ export interface WorkerOptions {
 /**
  * Poll loop skeleton: claims jobs from a JobSource, dispatches them to handlers
  * by type, limits concurrency and drains in-flight work on shutdown.
- * Retry policy, leases and recovery belong to the JobSource implementation (M10).
+ * Retry policy, leases and recovery belong to the JobSource (PostgresJobSource, M7).
  */
 export class Worker {
   readonly #opts: WorkerOptions;
@@ -59,7 +59,7 @@ export class Worker {
     const handler = this.#handlers.get(job.type);
     if (!handler) {
       log.error('no handler registered for job type');
-      await this.#opts.source.fail(job, new Error(`No handler for job type ${job.type}`));
+      await this.#reportFailure(job, new Error(`No handler for job type ${job.type}`), log);
       return;
     }
     try {
@@ -71,7 +71,17 @@ export class Worker {
       log.info('job completed');
     } catch (error) {
       log.warn('job failed', { err: error });
+      await this.#reportFailure(job, error, log);
+    }
+  }
+
+  /** A failure that cannot be recorded (database down) is logged, never thrown: the
+   * job's lease expires and the queue hands it out again. */
+  async #reportFailure(job: ClaimedJob, error: unknown, log: Logger): Promise<void> {
+    try {
       await this.#opts.source.fail(job, error);
+    } catch (failError) {
+      log.error('could not record job failure', { err: failError });
     }
   }
 

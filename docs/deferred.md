@@ -63,10 +63,15 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   reachable from the nav; a guided first conversation can come with M7); editing or deleting single
   messages; sharing a conversation with other members; per-plan limits and credits (M11; the
   `ai_usage_events` ledger is in place).
-- **M7** Orchestrator and specialist registry.
+- **M7 (done):** central orchestrator, specialist registry, routing, Postgres queue and background
+  execution of the Context, CV intelligence and Portfolio specialists, failure isolation, Activity.
+  Deferred to their milestones: Discovery, Research, Matching (M8), Application, Communication (M9),
+  Follow-up (M10) specialist capabilities (recorded as unavailable, never faked); user cancellation of
+  a running execution and archive/delete checks for running work (M10); specialist AI calls on the
+  usage ledger (when a specialist first needs AI); campaign `lastExecutionAt` (M8).
 - **M8** Opportunity discovery (search providers, Firecrawl), normalization, dedupe, matching.
 - **M9** Application drafting and approvals.
-- **M10** OAuth integrations, email, durable Postgres-backed queue (replaces `UnconfiguredJobSource`).
+- **M10** OAuth integrations, email, more job types and cancellation on the M7 Postgres queue.
 - **M11** Credit ledger, plans, payments.
 - **M12** Analytics, monitoring, security review, launch readiness.
 
@@ -133,3 +138,8 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   admins only; audited).
 - **M3:** confirmations for remove/leave/transfer use the browser's native `confirm()` dialog; delete
   uses a typed-name confirmation.
+
+- **M7:** migration `20261228000000_agent_orchestration` and its RLS/queue/worker tests ran on throwaway
+  Postgres (local and CI) only. Not run: applying it to the live project `cjwzzcxmvfhkpirogrsb` (owner
+  step), the deployed Rumpty worker processing a real job against Supabase (needs the live migration;
+  the worker's role must be able to `set role authenticated`), and a live-model turn producing a plan.

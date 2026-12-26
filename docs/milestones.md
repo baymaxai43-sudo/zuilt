@@ -12,8 +12,8 @@ updates statuses when a milestone PR is merged.
 | M4 — Professional Identity and CV Library       | Done (live Supabase/Gemini/Firecrawl checks deferred) | PR #4 | `80993d3`                             |
 | M5 — Campaign Management                        | Done (live Supabase checks deferred)                  | PR #5 | `e39fcf7`                             |
 | M6 — Central Agent and Context Intelligence     | Done (live Supabase/Gemini checks deferred)           | PR #6 | squash merge of PR #6 (see `git log`) |
-| M7 — Agent Orchestration                        | Next                                                  | —     | —                                     |
-| M8 — Opportunity Discovery and Research         | Not started                                           | —     | —                                     |
+| M7 — Agent Orchestration                        | Done (live Supabase/worker checks deferred)           | PR #9 | squash merge of PR #9 (see `git log`) |
+| M8 — Opportunity Discovery and Research         | Next                                                  | —     | —                                     |
 | M9 — Application Intelligence and Approvals     | Not started                                           | —     | —                                     |
 | M10 — Integrations and Durable Execution        | Not started                                           | —     | —                                     |
 | M11 — Credits and Billing                       | Not started                                           | —     | —                                     |
@@ -171,9 +171,13 @@ Notes: Delivered with SQL rate limits on AI turns, read-only tool calling and th
 
 ## M7 — Agent Orchestration
 
-Status: **Next**
+Status: **Done (live Supabase/worker checks deferred)** — PR #9
 
-Notes: Build on `packages/agent` (see implementation log "resume here"). Goal for M7–M8: work like an automated Jobberman.
+Notes: Specialist registry (all nine roles) and routing in `packages/agent`; Postgres-backed queue
+(`background_jobs`) and worker handler run the Context, CV intelligence and Portfolio specialists in
+the background as the requesting member; one job per specialist with retries, leases and failure
+isolation; progress in the chat and `/app/activity`. Discovery/Research/Matching (M8),
+Application/Communication (M9) and Follow-up (M10) are registered and shown as not available yet.
 
 **Deliver**
 
@@ -193,9 +197,9 @@ Notes: Build on `packages/agent` (see implementation log "resume here"). Goal fo
 
 ## M8 — Opportunity Discovery and Research
 
-Status: **Not started**
+Status: **Next**
 
-Notes: Jobberman-style discovery: find real jobs for each campaign, de-duplicate, match against the campaign CV and verified profile.
+Notes: Jobberman-style discovery: find real jobs for each campaign, de-duplicate, match against the campaign CV and verified profile. Plug Discovery, Research and Matching into the M7 registry as runnable specialists (runner + `private.agent_specialist_runnable` in a new migration); their AI calls go on the usage ledger.
 
 **Deliver**
 

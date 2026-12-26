@@ -8,3 +8,6 @@ export * from './prompt';
 export * from './tools';
 export * from './service';
 export * from './engine';
+export * from './specialists';
+export * from './specialist-runners';
+export * from './orchestration';

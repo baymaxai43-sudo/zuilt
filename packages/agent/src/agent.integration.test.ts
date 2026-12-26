@@ -138,6 +138,8 @@ describe.skipIf(!baseUrl)('central agent (TEST_DATABASE_URL)', () => {
       'agent_messages',
       'agent_clarifications',
       'ai_usage_events',
+      'agent_executions',
+      'agent_execution_steps',
     ]) {
       await expect(
         withUserContext(sql, owner, (tx) => tx.unsafe(`delete from public.${table}`)),

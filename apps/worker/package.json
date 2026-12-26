@@ -11,15 +11,19 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@zuilt/agent": "workspace:*",
     "@zuilt/config": "workspace:*",
     "@zuilt/db": "workspace:*",
     "@zuilt/errors": "workspace:*",
     "@zuilt/logger": "workspace:*",
+    "fflate": "^0.8.4",
     "postgres": "^3.4.7",
     "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@zuilt/ai": "workspace:*",
+    "@zuilt/workspaces": "workspace:*",
     "tsup": "^8.5.0",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",

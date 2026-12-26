@@ -12,6 +12,7 @@ import {
   type SaveTarget,
 } from './model';
 import type { CreateConversationInput } from './schemas';
+import type { StepStatus } from './specialists';
 
 /**
  * Conversation services: reads under RLS (a conversation is visible only to the member
@@ -84,6 +85,8 @@ export interface ConversationDetail {
   messages: MessageView[];
   clarifications: ClarificationView[];
   suggestions: SuggestionView[];
+  /** This conversation's orchestration runs (live status), newest first. */
+  executions: AgentExecutionView[];
 }
 
 interface ConversationRow {
@@ -386,6 +389,7 @@ export async function getConversationDetail(
       messages,
       clarifications: clarifications.map(toClarification),
       suggestions: await loadSuggestions(tx, conversation, messages),
+      executions: await loadExecutions(tx, workspaceId, { conversationId, limit: 50 }),
     };
   });
 }
@@ -471,4 +475,118 @@ export async function dismissClarification(
     if (!q) throw agentError('clarification_not_found');
     await tx`select private.dismiss_agent_clarification(${clarificationId})`;
   });
+}
+
+// ---------------------------------------------------------------------------
+// Orchestration activity (M7)
+// ---------------------------------------------------------------------------
+
+export type ExecutionStatus =
+  'queued' | 'running' | 'completed' | 'partially_completed' | 'failed' | 'cancelled';
+
+export interface AgentExecutionStepView {
+  id: string;
+  specialist: string;
+  status: StepStatus;
+  summary: string;
+  /** Structured result for completed steps; never internal reasoning. */
+  output: Record<string, unknown>;
+  errorReason: string | null;
+  attempts: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface AgentExecutionView {
+  id: string;
+  objective: string;
+  status: ExecutionStatus;
+  conversationId: string;
+  campaign: { id: string; name: string } | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  steps: AgentExecutionStepView[];
+}
+
+export const EXECUTION_OPEN_STATUSES: readonly ExecutionStatus[] = ['queued', 'running'];
+
+interface ExecutionRow {
+  id: string;
+  objective: string;
+  status: ExecutionStatus;
+  conversation_id: string;
+  campaign_id: string | null;
+  campaign_name: string | null;
+  created_at: Date;
+  started_at: Date | null;
+  completed_at: Date | null;
+  steps: {
+    id: string;
+    specialist: string;
+    status: StepStatus;
+    summary: string;
+    output: Record<string, unknown>;
+    error_reason: string | null;
+    attempts: number;
+    started_at: string | null;
+    finished_at: string | null;
+  }[];
+}
+
+async function loadExecutions(
+  tx: Tx,
+  workspaceId: string,
+  opts: { conversationId?: string; limit: number },
+): Promise<AgentExecutionView[]> {
+  // RLS limits rows to the requesting member's own executions.
+  const rows = await tx<ExecutionRow[]>`
+    select e.id, e.objective, e.status, e.conversation_id, e.campaign_id, k.name as campaign_name,
+           e.created_at, e.started_at, e.completed_at,
+           coalesce((
+             select jsonb_agg(jsonb_build_object(
+               'id', s.id, 'specialist', s.specialist, 'status', s.status, 'summary', s.summary,
+               'output', s.output, 'error_reason', s.error_reason, 'attempts', s.attempts,
+               'started_at', s.started_at, 'finished_at', s.finished_at) order by s.position)
+             from public.agent_execution_steps s where s.execution_id = e.id
+           ), '[]'::jsonb) as steps
+    from public.agent_executions e
+    left join public.campaigns k on k.id = e.campaign_id
+    where e.workspace_id = ${workspaceId}
+      ${opts.conversationId ? tx`and e.conversation_id = ${opts.conversationId}` : tx``}
+    order by e.created_at desc, e.id
+    limit ${opts.limit}`;
+  return rows.map((r) => ({
+    id: r.id,
+    objective: r.objective,
+    status: r.status,
+    conversationId: r.conversation_id,
+    campaign: r.campaign_id ? { id: r.campaign_id, name: r.campaign_name ?? '' } : null,
+    createdAt: iso(r.created_at)!,
+    startedAt: iso(r.started_at),
+    completedAt: iso(r.completed_at),
+    steps: r.steps.map((s) => ({
+      id: s.id,
+      specialist: s.specialist,
+      status: s.status,
+      summary: s.summary,
+      output: s.output,
+      errorReason: s.error_reason,
+      attempts: s.attempts,
+      startedAt: iso(s.started_at),
+      finishedAt: iso(s.finished_at),
+    })),
+  }));
+}
+
+/** The member's own orchestration activity in this workspace, newest first (RLS). */
+export async function listAgentExecutions(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  opts: { limit?: number } = {},
+): Promise<AgentExecutionView[]> {
+  await requireMembership(sql, actor, workspaceId);
+  const limit = Math.max(1, Math.min(opts.limit ?? 50, 100));
+  return agentCall(sql, actor, (tx) => loadExecutions(tx, workspaceId, { limit }));
 }

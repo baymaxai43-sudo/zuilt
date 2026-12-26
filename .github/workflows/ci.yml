@@ -113,7 +113,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/active)" = 403 || { cat web.log; exit 1; }
           # M4: CV Library and profile are gated; identity writes are refused cross-site.
           # Health reports the latest migration (M6).
-          echo "$body" | grep -q '"migration":"20261227000000"' || { cat web.log; exit 1; }
+          echo "$body" | grep -q '"migration":"20261228000000"' || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/cv-library)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/profile)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/cvs/uploads)" = 403 || { cat web.log; exit 1; }
@@ -124,4 +124,5 @@ jobs:
           # M6: the agent pages are gated; agent writes are refused cross-site.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/agent)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/agent/00000000-0000-0000-0000-000000000000)" = 307 || { cat web.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/activity)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{"content":"hi"}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/messages)" = 403 || { cat web.log; exit 1; }

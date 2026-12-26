@@ -1,10 +1,8 @@
 /**
- * Contracts for background work. These are the seams the durable queue (M10)
- * implements; M1 only ships the interfaces and a source that never yields jobs.
- *
- * Planned M10 implementation: a Postgres-backed `background_jobs` table claimed
- * with `FOR UPDATE SKIP LOCKED`, lease expiry for crash recovery, idempotency
- * keys, capped exponential retries and an audit trail (see docs/architecture.md).
+ * Contracts for background work. `PostgresJobSource` (postgres-source.ts, M7) is the
+ * durable implementation: the `background_jobs` table claimed with `FOR UPDATE SKIP
+ * LOCKED`, leases for crash recovery, idempotency keys and capped retries with
+ * backoff. `UnconfiguredJobSource` is used when no database is configured.
  */
 
 export interface ClaimedJob<TPayload = unknown> {
@@ -14,6 +12,8 @@ export interface ClaimedJob<TPayload = unknown> {
   attempt: number;
   /** Idempotency key: handlers must be safe to re-run with the same key. */
   idempotencyKey: string;
+  /** Lease held for this attempt (durable sources); results are written only under it. */
+  leaseToken?: string;
 }
 
 export interface JobContext {

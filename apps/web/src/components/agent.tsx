@@ -3,9 +3,10 @@
 import type { Route } from 'next';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AI_NOT_CONFIGURED_COPY, MESSAGE_MAX_CHARS } from '@zuilt/agent/model';
 import type {
+  AgentExecutionView,
   Assessment,
   ClarificationView,
   ConversationDetail,
@@ -16,6 +17,7 @@ import type {
 } from '@zuilt/agent';
 import { api } from '@/lib/client/api';
 import { firstError } from './profile-editor';
+import { EXECUTION_STATUS_COPY, ExecutionSteps, isOpen } from './activity';
 import { Alert, Button } from './ui';
 
 /**
@@ -81,6 +83,35 @@ export function NewConversationForm({
       </Button>
       {error ? <Alert>{error}</Alert> : null}
     </form>
+  );
+}
+
+function ExecutionProgress({
+  payload,
+  executions,
+}: {
+  payload: Record<string, unknown>;
+  executions: AgentExecutionView[];
+}) {
+  const orchestration = payload.orchestration as { executionId?: unknown } | undefined;
+  if (!orchestration || typeof orchestration.executionId !== 'string') return null;
+  const execution = executions.find((e) => e.id === orchestration.executionId);
+  if (!execution || execution.steps.length === 0) return null;
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-2" aria-label="Assistant work plan">
+      <p className="text-xs font-semibold text-ink">
+        Work plan · {EXECUTION_STATUS_COPY[execution.status]}
+      </p>
+      <div className="mt-1">
+        <ExecutionSteps steps={execution.steps} compact />
+      </div>
+      <Link
+        href={'/app/activity' as Route}
+        className="mt-1 inline-flex text-xs font-semibold text-brand"
+      >
+        See all activity
+      </Link>
+    </div>
   );
 }
 
@@ -270,6 +301,17 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
     if (res.ok) setDetail(res.data);
   }
 
+  // Background specialists report progress: refresh while any of their work is open.
+  const workOpen = detail.executions.some(isOpen);
+  useEffect(() => {
+    if (!workOpen) return;
+    const timer = setInterval(async () => {
+      const res = await api<AgentDetail>(base);
+      if (res.ok) setDetail(res.data);
+    }, 4_000);
+    return () => clearInterval(timer);
+  }, [workOpen, base]);
+
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.trim()) return;
@@ -337,6 +379,7 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
                 </p>
                 <p className="whitespace-pre-line break-words">{m.content}</p>
                 <References payload={m.payload} />
+                <ExecutionProgress payload={m.payload} executions={detail.executions} />
               </div>
               {questionsFor(m.id).map((q) => (
                 <div key={q.id} className="w-full max-w-[90%]">

@@ -8,6 +8,14 @@ import { AI_NOT_CONFIGURED_COPY } from './model';
 import { AGENT_TURN_SCHEMA, sanitizeTurn, type SanitizedTurn } from './output';
 import { assessmentForPrompt, systemPrompt } from './prompt';
 import {
+  routeSpecialists,
+  specialistPlan,
+  toolsForSpecialists,
+  getSpecialist,
+  specialistLabel,
+  type SpecialistName,
+} from './specialists';
+import {
   DEFAULT_AGENT_TOOLS,
   authorizeToolCall,
   toDeclaration,
@@ -46,7 +54,10 @@ export interface AgentDeps {
   actor: UserActor;
   ai: AiProvider;
   logger?: Logger;
-  /** Tool registry; defaults to the read-only M6 tools. M7 plugs specialists in here. */
+  /**
+   * Tool registry; defaults to the read-only M6 tools. Only tools a selected specialist
+   * declares in its `toolAccess` are offered (M7).
+   */
   tools?: AgentTool[];
 }
 
@@ -95,6 +106,19 @@ function historyForPrompt(
     out.unshift({ role: m.role === 'user' ? 'user' : 'assistant', content });
   }
   return out;
+}
+
+/** Tells the model which specialists were selected and which cannot run yet (M7). */
+export function workPlanForPrompt(specialists: readonly SpecialistName[]): string {
+  const now = specialists.filter((n) => getSpecialist(n).runnable).map(specialistLabel);
+  const later = specialists.filter((n) => !getSpecialist(n).runnable).map(specialistLabel);
+  return [
+    'WORK PLAN (set by ZUILT, not the user):',
+    `- running in the background after this reply: ${now.join(', ') || 'none'}. Their results appear in Activity; do not state their results yourself.`,
+    later.length
+      ? `- requested but NOT available in this version: ${later.join(', ')}. Say plainly that this work cannot be done yet; never claim it was done or invent its results.`
+      : '- nothing requested is unavailable.',
+  ].join('\n');
 }
 
 function failureReason(error: unknown): string {
@@ -169,6 +193,7 @@ export async function sendAgentMessage(
     return { conversation, outcome: { status: 'not_configured', messageId } };
   }
 
+  const selectedSpecialists = routeSpecialists(content);
   let calls = 0;
   const tokens = { input: 0, output: 0 };
   const toolsUsed: string[] = [];
@@ -186,6 +211,7 @@ export async function sendAgentMessage(
           ruleQuestions,
         )}`,
       },
+      { role: 'system', content: workPlanForPrompt(selectedSpecialists) },
       ...historyForPrompt(history),
       { role: 'user', content },
     ];
@@ -196,8 +222,12 @@ export async function sendAgentMessage(
       tokens.output += usage?.outputTokens ?? 0;
     };
 
-    // Tool phase (read-only tools for this scope), then one structured answer.
-    const tools = toolsForScope(deps.tools ?? DEFAULT_AGENT_TOOLS, scope);
+    // Tool phase (read-only tools of the selected specialists, within this scope), then
+    // one structured answer. The same selection becomes the background plan (M7).
+    const tools = toolsForScope(
+      toolsForSpecialists(deps.tools ?? DEFAULT_AGENT_TOOLS, selectedSpecialists),
+      scope,
+    );
     if (tools.length > 0) {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         const result = await deps.ai.generate({
@@ -235,6 +265,8 @@ export async function sendAgentMessage(
     });
     const questions = selectQuestions([...ruleQuestions, ...turn.questions]);
     const messageId = await persistReply(deps, conversationId, turn, assessment, {
+      objective: content,
+      specialists: selectedSpecialists,
       usageId: usageId!,
       provider: final.provider,
       model: final.model,
@@ -328,9 +360,22 @@ async function persistReply(
   conversationId: string,
   turn: SanitizedTurn,
   assessment: Assessment,
-  meta: { usageId: string; provider: string; model: string; toolsUsed: string[] },
+  meta: {
+    usageId: string;
+    provider: string;
+    model: string;
+    toolsUsed: string[];
+    objective: string;
+    specialists: SpecialistName[];
+  },
 ): Promise<string> {
   return agentCall(deps.sql, deps.actor, async (tx) => {
+    // M7: record the orchestration plan; the database queues the runnable specialists
+    // for the background worker in this same transaction.
+    const plan = specialistPlan(meta.specialists);
+    const [execution] = await tx<{ id: string }[]>`
+      select private.record_agent_execution(${conversationId}, ${meta.objective},
+        ${meta.specialists as string[]}::text[]) as id`;
     const id = await appendMessage(tx, conversationId, {
       role: 'assistant',
       kind: 'reply',
@@ -347,6 +392,7 @@ async function persistReply(
         references: turn.references,
         toolsUsed: [...new Set(meta.toolsUsed)],
         droppedSuggestions: turn.droppedProposals,
+        orchestration: { executionId: execution!.id, steps: plan },
       },
     });
     if (turn.proposals.length > 0) {
