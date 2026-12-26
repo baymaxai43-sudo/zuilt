@@ -92,6 +92,11 @@ export const serverEnvSchema = z
     FIRECRAWL_API_KEY: z.string().min(10, 'FIRECRAWL_API_KEY looks too short').optional(),
     FIRECRAWL_API_URL: httpUrl('FIRECRAWL_API_URL').default('https://api.firecrawl.dev'),
 
+    // M8: opportunity discovery searches the web through Serper. Optional: without it
+    // discovery reports "search not configured" and never invents listings.
+    SERPER_API_KEY: z.string().min(10, 'SERPER_API_KEY looks too short').optional(),
+    SERPER_API_URL: httpUrl('SERPER_API_URL').default('https://google.serper.dev'),
+
     // Worker (durable queue arrives in M10; these only shape the skeleton loop now).
     WORKER_POLL_INTERVAL_MS: int('WORKER_POLL_INTERVAL_MS', 250, 600_000).default(5_000),
     WORKER_CONCURRENCY: int('WORKER_CONCURRENCY', 1, 64).default(2),
@@ -148,7 +153,7 @@ export type PublicEnv = z.infer<typeof publicEnvSchema>;
 
 /** NEXT_PUBLIC_* names that would leak a secret into the browser bundle. */
 const FORBIDDEN_PUBLIC =
-  /^NEXT_PUBLIC_.*(SERVICE_ROLE|SECRET|PRIVATE|PASSWORD|GEMINI|FIRECRAWL|API_KEY|DATABASE)/i;
+  /^NEXT_PUBLIC_.*(SERVICE_ROLE|SECRET|PRIVATE|PASSWORD|GEMINI|FIRECRAWL|SERPER|API_KEY|DATABASE)/i;
 const ALLOWED_PUBLIC = new Set(['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']);
 
 export interface EnvIssue {
@@ -244,5 +249,6 @@ export function configurationStatus(env: ServerEnv) {
     supabaseServiceRole: Boolean(env.SUPABASE_SERVICE_ROLE_KEY),
     ai: env.AI_PROVIDER === 'gemini' ? Boolean(env.GEMINI_API_KEY) : false,
     portfolioFetch: Boolean(env.FIRECRAWL_API_KEY),
+    opportunitySearch: Boolean(env.SERPER_API_KEY),
   };
 }

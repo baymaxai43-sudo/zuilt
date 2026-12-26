@@ -152,6 +152,7 @@ describe('loadServerEnv', () => {
       supabaseServiceRole: false,
       ai: false,
       portfolioFetch: false,
+      opportunitySearch: false,
     });
   });
 

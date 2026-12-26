@@ -4,19 +4,29 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 
 ## Current status (resume here)
 
-| Milestone                                 | Status                      | Merged as         |
-| ----------------------------------------- | --------------------------- | ----------------- |
-| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`) |
-| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`) |
-| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`) |
-| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`) |
-| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`) |
-| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
-| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)    |
-| M8 Opportunity discovery and research     | **Next**                    | —                 |
+| Milestone                                 | Status                      | Merged as                         |
+| ----------------------------------------- | --------------------------- | --------------------------------- |
+| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`)                 |
+| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`)                 |
+| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`)                 |
+| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`)                 |
+| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`)                 |
+| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)                    |
+| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)                    |
+| M8 Opportunity discovery and research     | **In progress** (Hark)      | branch `m8-opportunity-discovery` |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
+
+**M8 in progress (Hark, branch `m8-opportunity-discovery`, draft PR).** If this work is cut off,
+resume from the branch. Plan: package `@zuilt/opportunities` (Serper search adapter + unconfigured
+adapter, listing pages through the M4 Firecrawl adapter and SSRF/robots pipeline, normalisation,
+dedupe keys, deterministic campaign matching with explanations); migration
+`20261229000000_opportunity_discovery` (opportunities, opportunity_sources, company_research,
+opportunity_discovery_runs; worker writes only under the job lease; member status changes and
+discovery requests via role-checked private functions with audit and SQL rate limits); discovery /
+research / matching runners in `packages/agent`; job type `opportunity.discovery`; campaign page
+Opportunities section and real campaign card counts.
 
 **Next step — M8 Opportunity discovery and research** (spec §8, §9, §18 M8; owner goal: work like an
 automated Jobberman — find real jobs, match them to the campaign CV and profile, then M9 tailors and
