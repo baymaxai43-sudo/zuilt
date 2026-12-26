@@ -12,6 +12,7 @@ import { checkDatabase, closeSql, getSql, sqlProbe } from '@zuilt/db';
 import { createLogger, isLogLevel } from '@zuilt/logger';
 import { UnconfiguredJobSource } from './jobs';
 import { Worker } from './worker';
+import { parsePort, startHealthServer } from './health-server';
 
 async function main(): Promise<number> {
   const envLevel = process.env.LOG_LEVEL;
@@ -67,11 +68,15 @@ async function main(): Promise<number> {
 
   const shutdown = async (signal: string) => {
     logger.info('shutdown requested', { signal });
+    health?.close();
     const drained = await worker.stop();
     await closeSql();
     logger.info('worker stopped', { drained });
     process.exit(drained ? 0 : 1);
   };
+  const health = startHealthServer(parsePort(process.env.PORT));
+  if (health) logger.info('health endpoint listening', { port: process.env.PORT });
+
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
 

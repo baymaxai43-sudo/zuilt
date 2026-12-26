@@ -54,6 +54,7 @@ supabase/
   ci/         Vanilla-Postgres shim for CI only (Supabase roles/auth stubs)
 docs/         Spec, milestones, architecture, API, implementation log, deferred work
 render.yaml   Rumpty Blueprint (background worker only)
+Dockerfile    Worker-only image for Rumpty Deployments (no web app)
 AGENTS.md     Rules for coding agents contributing a milestone
 scripts/      Repository tooling (secret scan)
 ```
@@ -115,6 +116,9 @@ Every variable is listed (without values) in [`.env.example`](.env.example) and 
   Next.js) and add the variables from `.env.example` (`APP_ENV=production`, `APP_URL`,
   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL`, `DATABASE_SSL=require`,
   `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`). Health check: `/api/health`.
+- **Worker on Rumpty without a Blueprint:** create a Deployment from this repo and let it build the root
+  `Dockerfile`, which builds and runs only `apps/worker`. If the host requires a port, set `PORT`; the
+  worker then answers `GET /health` with 200. Set the same env vars as in `render.yaml`.
 - **Worker → Rumpty.** `render.yaml` is the Blueprint: one background worker for `apps/worker`.
   Secrets are declared with `sync: false`; enter their values in Rumpty (including `APP_URL` and the
   two public Supabase values, which production config validation requires). The worker idles until
