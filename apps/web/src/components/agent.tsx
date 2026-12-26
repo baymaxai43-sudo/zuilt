@@ -84,6 +84,37 @@ export function NewConversationForm({
   );
 }
 
+function ExecutionProgress({ payload }: { payload: Record<string, unknown> }) {
+  const orchestration = payload.orchestration;
+  if (!orchestration || typeof orchestration !== 'object') return null;
+  const steps = (orchestration as { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) return null;
+  const labels: Record<string, string> = {
+    context: 'Context', discovery: 'Discovery', research: 'Research', portfolio: 'Portfolio',
+    cv_intelligence: 'CV intelligence', matching: 'Matching', application: 'Application',
+    communication: 'Communication', follow_up: 'Follow-up',
+  };
+  const items = steps.filter((step): step is { specialist: string; summary: string; status: string } =>
+    typeof step === 'object' && step !== null &&
+    typeof (step as { specialist?: unknown }).specialist === 'string' &&
+    typeof (step as { summary?: unknown }).summary === 'string' &&
+    typeof (step as { status?: unknown }).status === 'string');
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-2" aria-label="Agent orchestration progress">
+      <p className="text-xs font-semibold text-ink">Work plan</p>
+      <ul className="mt-1 flex flex-col gap-1">
+        {items.map((step) => (
+          <li key={step.specialist} className="text-xs text-muted">
+            <span className="font-medium text-ink">{labels[step.specialist] ?? 'Specialist'}</span>
+            {' · '}{step.summary}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function authorLabel(m: MessageView): string {
   if (m.role === 'user') return 'You';
   if (m.generatedBy === 'ai') return 'ZUILT assistant';
@@ -337,6 +368,7 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
                 </p>
                 <p className="whitespace-pre-line break-words">{m.content}</p>
                 <References payload={m.payload} />
+                <ExecutionProgress payload={m.payload} />
               </div>
               {questionsFor(m.id).map((q) => (
                 <div key={q.id} className="w-full max-w-[90%]">

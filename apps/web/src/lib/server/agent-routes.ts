@@ -11,6 +11,7 @@ import {
   dismissClarification,
   getConversationDetail,
   listConversations,
+  listAgentExecutions,
   postMessageInput,
   renameConversation,
   renameConversationInput,
@@ -71,6 +72,11 @@ export function createAgentRoutes(services: WebServices) {
   }
 
   return {
+    listAgentExecutions: route<WsParams>(async (ctx) => {
+      const { actor, sql, workspaceId } = await scope(ctx);
+      return { data: { executions: await listAgentExecutions(sql, actor, workspaceId) } };
+    }),
+
     agentStatus: route<WsParams>(async (ctx) => {
       await scope(ctx);
       return { data: { aiConfigured: aiConfigured(), rateLimits: AGENT_RATE_LIMITS } };

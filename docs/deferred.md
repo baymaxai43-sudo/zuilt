@@ -63,7 +63,7 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   reachable from the nav; a guided first conversation can come with M7); editing or deleting single
   messages; sharing a conversation with other members; per-plan limits and credits (M11; the
   `ai_usage_events` ledger is in place).
-- **M7** Orchestrator and specialist registry.
+- **M7 (in review):** deterministic orchestration plans, registry and private Activity history are implemented. The durable Postgres queue remains M10; operational background execution is deferred. Discovery, research, portfolio, CV intelligence, matching, application, communication and follow-up specialist capabilities are registered but not enabled until their milestone integrations exist.
 - **M8** Opportunity discovery (search providers, Firecrawl), normalization, dedupe, matching.
 - **M9** Application drafting and approvals.
 - **M10** OAuth integrations, email, durable Postgres-backed queue (replaces `UnconfiguredJobSource`).
@@ -133,3 +133,6 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   admins only; audited).
 - **M3:** confirmations for remove/leave/transfer use the browser's native `confirm()` dialog; delete
   uses a typed-name confirmation.
+
+
+- **M7:** live Postgres migration and RLS test execution were not run in this sandbox. No live database was touched. CI must apply migration `20261228000000_agent_orchestration` twice and run the new Postgres integration suite before review can pass.

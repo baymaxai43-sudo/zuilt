@@ -7,6 +7,7 @@ import { referenceableIds, renderContextForPrompt, type AgentContext } from './c
 import { AI_NOT_CONFIGURED_COPY } from './model';
 import { AGENT_TURN_SCHEMA, sanitizeTurn, type SanitizedTurn } from './output';
 import { assessmentForPrompt, systemPrompt } from './prompt';
+import { routeSpecialists, specialistPlan, toolsForSpecialists } from './specialists';
 import {
   DEFAULT_AGENT_TOOLS,
   authorizeToolCall,
@@ -197,7 +198,11 @@ export async function sendAgentMessage(
     };
 
     // Tool phase (read-only tools for this scope), then one structured answer.
-    const tools = toolsForScope(deps.tools ?? DEFAULT_AGENT_TOOLS, scope);
+    const selectedSpecialists = routeSpecialists(content);
+    const tools = toolsForScope(
+      toolsForSpecialists(deps.tools ?? DEFAULT_AGENT_TOOLS, selectedSpecialists),
+      scope,
+    );
     if (tools.length > 0) {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         const result = await deps.ai.generate({
@@ -235,6 +240,7 @@ export async function sendAgentMessage(
     });
     const questions = selectQuestions([...ruleQuestions, ...turn.questions]);
     const messageId = await persistReply(deps, conversationId, turn, assessment, {
+      objective: content,
       usageId: usageId!,
       provider: final.provider,
       model: final.model,
@@ -328,9 +334,14 @@ async function persistReply(
   conversationId: string,
   turn: SanitizedTurn,
   assessment: Assessment,
-  meta: { usageId: string; provider: string; model: string; toolsUsed: string[] },
+  meta: { usageId: string; provider: string; model: string; toolsUsed: string[]; objective: string },
 ): Promise<string> {
   return agentCall(deps.sql, deps.actor, async (tx) => {
+    const specialists = routeSpecialists(meta.objective);
+    const steps = specialistPlan(specialists);
+    const [execution] = await tx<{ id: string }[]>`
+      select private.record_agent_execution(${conversationId}, ${meta.objective},
+        ${tx.json(steps as never)}) as id`;
     const id = await appendMessage(tx, conversationId, {
       role: 'assistant',
       kind: 'reply',
@@ -340,13 +351,14 @@ async function persistReply(
       model: meta.model,
       usageId: meta.usageId,
       payload: {
-        objective: turn.objective,
+        objective: meta.objective,
         intent: turn.intent,
         assessment: assessmentPayload(assessment),
         aiNotedGaps: turn.aiGaps,
         references: turn.references,
         toolsUsed: [...new Set(meta.toolsUsed)],
         droppedSuggestions: turn.droppedProposals,
+        orchestration: { executionId: execution!.id, steps },
       },
     });
     if (turn.proposals.length > 0) {

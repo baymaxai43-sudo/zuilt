@@ -41,6 +41,7 @@ import {
   deleteConversation,
   dismissClarification,
   getConversationDetail,
+  listAgentExecutions,
   listConversations,
   renameConversation,
 } from './service';
@@ -138,6 +139,8 @@ describe.skipIf(!baseUrl)('central agent (TEST_DATABASE_URL)', () => {
       'agent_messages',
       'agent_clarifications',
       'ai_usage_events',
+      'agent_executions',
+      'agent_execution_steps',
     ]) {
       await expect(
         withUserContext(sql, owner, (tx) => tx.unsafe(`delete from public.${table}`)),
@@ -745,4 +748,22 @@ describe.skipIf(!baseUrl)('central agent (TEST_DATABASE_URL)', () => {
       ),
     ).rejects.toMatchObject({ message: 'invalid_message' });
   });
-});
+  it('routes a request into an audited execution plan, private Activity records, and failure-independent specialist steps', async () => {
+    const conv = await createConversation(sql, owner, ws, {});
+    const ai = scripted((req) => req.tools ? { text: 'no tools' } : { data: turn({
+      objective: 'Find frontend jobs and match them with my CV',
+      reply: 'I checked the information available. Opportunity discovery and matching are not implemented yet.',
+    }) });
+    await sendAgentMessage(deps(owner, ai), ws, conv.id, 'Find frontend jobs and match them with my CV');
+    const history = await listAgentExecutions(sql, owner, ws);
+    expect(history).toHaveLength(1);
+    expect(history[0]!.steps.map((s) => [s.specialist, s.status])).toEqual([
+      ['context', 'completed'], ['discovery', 'unavailable'], ['cv_intelligence', 'unavailable'], ['matching', 'unavailable'],
+    ]);
+    expect(await listAgentExecutions(sql, member, ws)).toEqual([]);
+    await expect(listAgentExecutions(sql, outsider, ws)).rejects.toMatchObject({
+      details: { reason: 'workspace_not_found' },
+    });
+    const audit = await sql<{ action: string }[]>`select action from public.audit_logs where workspace_id = ${ws} and action = 'agent.execution_planned'`;
+    expect(audit.length).toBeGreaterThan(0);
+  });

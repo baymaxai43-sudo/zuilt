@@ -12,7 +12,7 @@ updates statuses when a milestone PR is merged.
 | M4 — Professional Identity and CV Library       | Done (live Supabase/Gemini/Firecrawl checks deferred) | PR #4 | `80993d3`                             |
 | M5 — Campaign Management                        | Done (live Supabase checks deferred)                  | PR #5 | `e39fcf7`                             |
 | M6 — Central Agent and Context Intelligence     | Done (live Supabase/Gemini checks deferred)           | PR #6 | squash merge of PR #6 (see `git log`) |
-| M7 — Agent Orchestration                        | Next                                                  | —     | —                                     |
+| M7 — Agent Orchestration                        | In review                                             | Draft PR | —                                  |
 | M8 — Opportunity Discovery and Research         | Not started                                           | —     | —                                     |
 | M9 — Application Intelligence and Approvals     | Not started                                           | —     | —                                     |
 | M10 — Integrations and Durable Execution        | Not started                                           | —     | —                                     |

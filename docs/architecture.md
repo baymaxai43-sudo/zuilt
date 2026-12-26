@@ -556,6 +556,12 @@ campaign automation permission (`campaignRequiresApproval`) to external actions;
 in as tools/handlers; conversation state, assessments and usage are already persisted per campaign.
 A failing tool returns an error result to the model and never fails the turn.
 
+## 11e. Agent orchestration and Activity (M7)
+
+`packages/agent/src/specialists.ts` owns a deterministic specialist registry and task router. The context specialist is always selected; other specialists are selected only when objective keywords match. The central M6 turn remains the user-facing assistant and uses the existing `AgentTool` / `authorizeToolCall` path. External actions remain disabled; no specialist can send or submit anything. M8–M10 specialists are registered for routing visibility but are marked unavailable until their actual capabilities ship, never represented as completed work.
+
+Successful AI turns persist an `agent_executions` record and ordered `agent_execution_steps` in the same authenticated DB context as the assistant reply. Writes are performed only by `private.record_agent_execution`, which locks the user's conversation, rejects archived campaign scope, validates the plan, and writes an audit event. Both tables have RLS, authenticated SELECT only, and API reads are limited to the initiating member. `GET /api/workspaces/:workspaceId/agent/executions` and `/app/activity` expose these summaries. M7 plans run synchronously within the M6 request; durable background workers and retries remain M10. Campaign `lastExecutionAt` stays null until a real execution engine exists.
+
 ## 12. Security baseline (M1)
 
 - No secrets in the repo: `.env*` ignored except `.env.example`; `pnpm check:secrets` runs in CI.

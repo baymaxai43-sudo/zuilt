@@ -3,7 +3,7 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M6 done; next: M7 (Agent Orchestration).**
+> **Status: in development — Milestones M1–M6 done; M7 (Agent Orchestration) in review.**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,
@@ -31,7 +31,7 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 | M4 Professional identity and CV library  | Done (live Supabase / Gemini / Firecrawl checks deferred)                              |
 | M5 Campaign management                   | Done (live Supabase checks deferred)                                                   |
 | M6 Central agent and context             | Done (live Supabase / Gemini checks deferred)                                          |
-| M7 Agent orchestration                   | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
+| M7 Agent orchestration (routing, progress, Activity)                   | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
 
 ## Repository layout
 

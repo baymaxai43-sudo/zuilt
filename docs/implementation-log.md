@@ -12,32 +12,29 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`) |
 | M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`) |
 | M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
-| M7 Agent orchestration                    | **Next**                    | —                 |
+| M7 Agent orchestration                    | **In review**               | Draft PR          |
 
-From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
+M7 is being prepared on `m7-agent-orchestration`; it is not merged. Hark reviews and merges milestone PRs.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
 
-**Next step — M7 Agent orchestration** (spec §10, §18 M7; owner goal for M7–M8: work like an
+**Next step — M8 Opportunity discovery and research** (spec §10, §18 M8; owner goal for M7–M8: work like an
 automated Jobberman — find jobs, match them to the CV and campaign, tailor, apply). Build on
-`packages/agent`:
+`packages/agent`. M7 implementation status and remaining work:
 
-- **Specialist registry.** Each specialist (Discovery, Research, Portfolio, CV Intelligence, Matching,
-  Application, Communication, Follow-up, Context) declares responsibilities, inputs/outputs (zod +
-  `AiResponseSchema`), permissions, tool access, failure handling and context boundary. Expose them to
-  the central agent as `AgentTool`s (`AgentDeps.tools`) or as handlers behind a router; every call
-  already goes through `authorizeToolCall` (scope boundary + `campaignRequiresApproval` for
-  `external_action`; keep `EXTERNAL_ACTIONS_ENABLED = false` until M9/M10).
-- **Routing.** Select only the needed specialists per task (spec: never all of them); the turn's
-  `objective` / `intent` from `AGENT_TURN_SCHEMA` are the inputs.
-- **Background execution and progress.** Add `executions` / `execution_steps` (RLS, private.* writes,
-  audit) and show progress summaries in the conversation (new message kind or payload) and the Activity
-  section; specialist conversations stay internal (spec §4.4). A failed specialist must not fail
-  unrelated work (pattern: `runTool` returns an error result). The durable queue itself is M10; M7 may
-  run steps in-request or via the worker skeleton, documented either way.
-- **Usage.** Record every specialist AI call in `ai_usage_events` (extend `feature`) and count it
-  toward the rate limits.
-- Update the campaign card counters (`lastExecutionAt`) and delete/archive checks for running
-  executions (architecture §11c).
+- `specialists.ts` defines all nine specialists, responsibilities and deterministic intent routing; only relevant specialists are selected, with context always included. The existing `AgentTool` registry enforces scope. No external action tools were added; `EXTERNAL_ACTIONS_ENABLED` remains false and `authorizeToolCall` remains the execution gate for any future external tool.
+- Successful AI turns persist private `agent_executions` and `agent_execution_steps`; step summaries are stored in the assistant message payload and rendered in the conversation plus `/app/activity`. Specialists whose implementation belongs to M8–M10 are explicitly marked unavailable; M7 does not fabricate discovery or application results.
+- M7 planning runs in-request as an orchestration plan. The durable queue, retries, and truly background execution remain M10. No separate specialist AI calls exist yet, so the existing central AI call uses M6 `begin_ai_call` and `ai_usage_events` rate limits/ledger.
+- Campaign cards keep `lastExecutionAt` null because no durable/real specialist execution has run. M7 records plan activity, not execution of external work. Archive/delete running-execution guards are unnecessary for these synchronous completed plans; M10 must add them for queued/running work.
+
+## 2026-12-26 — M7 Agent Orchestration (draft implementation)
+
+**Branch:** `m7-agent-orchestration`, created from `main` at `85d7e242204029b178bf08cbcc0bcee0e823bb3a`.
+
+**Delivered in working tree:** specialist registry and routing; persisted, member-private orchestration plan and steps; `/api/workspaces/:workspaceId/agent/executions`; `/app/activity`; progress in central assistant messages; migration `20261228000000_agent_orchestration.sql`; M7 docs and CI Activity smoke check. External tools remain disabled and no M8/M9/M10 capability is represented as implemented.
+
+**Verification:** Not run. Sandbox dependency installation was killed for memory pressure; no Node project checks or Postgres integration run. No live Supabase/database was accessed. These files must not be merged until CI is green and the added Postgres tests verify grants, RLS, owner isolation, audit and cross-workspace behavior. Draft PR is not yet open.
+
+**Next step — M8:** real opportunity-source adapters and ingestion, normalization, deduplication, company research, and campaign matching; preserve campaign authorization and never invent listings.
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
 (then `pnpm db:migrate` applies M1–M6, including the `cv-files` bucket and storage policies),

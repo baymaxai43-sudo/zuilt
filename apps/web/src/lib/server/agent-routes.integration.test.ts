@@ -102,6 +102,7 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
     const q = { ...c, clarificationId: crypto.randomUUID() };
     const calls = [
       anon.call(routes.agentStatus, { params: w }),
+      anon.call(routes.listAgentExecutions, { params: w }),
       anon.call(routes.listConversations, { params: w }),
       anon.call(routes.createConversation, { params: w, body: {} }),
       anon.call(routes.getConversation, { params: c }),

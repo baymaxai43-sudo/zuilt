@@ -472,3 +472,30 @@ export async function dismissClarification(
     await tx`select private.dismiss_agent_clarification(${clarificationId})`;
   });
 }
+
+export interface AgentExecutionStepView { specialist: string; status: string; summary: string; createdAt: string; }
+export interface AgentExecutionView {
+  id: string; objective: string; status: string; createdAt: string; completedAt: string | null;
+  conversationId: string; campaignId: string | null; steps: AgentExecutionStepView[];
+}
+
+/** Activity is private to the requesting member and read under RLS. */
+export async function listAgentExecutions(
+  sql: Sql, actor: UserActor, workspaceId: string, limit = 50,
+): Promise<AgentExecutionView[]> {
+  await requireMembership(sql, actor, workspaceId);
+  return agentCall(sql, actor, async (tx) => {
+    const rows = await tx<{ id: string; objective: string; status: string; created_at: Date;
+      completed_at: Date | null; conversation_id: string; campaign_id: string | null; steps: AgentExecutionStepView[]; }[]>`
+      select e.id, e.objective, e.status, e.created_at, e.completed_at, e.conversation_id, e.campaign_id,
+        coalesce((select jsonb_agg(jsonb_build_object('specialist', s.specialist, 'status', s.status,
+          'summary', s.summary, 'createdAt', s.created_at) order by s.created_at)
+          from public.agent_execution_steps s where s.execution_id = e.id), '[]'::jsonb) as steps
+      from public.agent_executions e where e.workspace_id = ${workspaceId}
+      order by e.created_at desc limit ${Math.max(1, Math.min(limit, 100))}`;
+    return rows.map((r) => ({ id: r.id, objective: r.objective, status: r.status,
+      createdAt: iso(r.created_at)!, completedAt: iso(r.completed_at), conversationId: r.conversation_id,
+      campaignId: r.campaign_id, steps: r.steps.map((step) => ({ ...step,
+        createdAt: new Date(step.createdAt).toISOString() })) }));
+  });
+}

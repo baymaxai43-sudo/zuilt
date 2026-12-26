@@ -522,6 +522,10 @@ unverified|confirmed|rejected|removed, messageId }`. `Requirement = { key, label
 satisfied|missing|contradictory, blocking, detail }`. `ConversationDetail = { conversation,
 messages, clarifications, suggestions, assessment: { requirements, blocked }, aiConfigured }`.
 
+### `GET /api/workspaces/:workspaceId/agent/executions` (M7)
+
+Returns the signed-in member's latest 50 orchestration records for this workspace. Other members' agent histories are not exposed. `200 { executions: [{ id, objective, status, createdAt, completedAt, conversationId, campaignId, steps: [{ specialist, status, summary, createdAt }] }] }`. Steps are recorded work-plan/progress summaries; a specialist marked `unavailable` was not run. Durable background execution is M10.
+
 ### `GET /api/workspaces/:workspaceId/agent/status`
 
 `200 { aiConfigured, rateLimits: { perUserPerMinute, perUserPerDay, perWorkspacePerDay } }`.

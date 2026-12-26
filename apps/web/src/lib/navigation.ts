@@ -80,7 +80,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'CV Library', href: '/app/cv-library' as Route, available: true },
   section('opportunities'),
   section('applications'),
-  section('activity'),
+  { label: 'Activity', href: '/app/activity' as Route, available: true },
   section('integrations'),
   section('billing'),
   { label: 'Workspace Settings', href: '/app/settings' as Route, available: true },
