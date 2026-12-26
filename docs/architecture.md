@@ -321,13 +321,20 @@ runs a tool phase and then one structured call. Thought parts are never treated 
 
 `apps/worker` is a long-running Node process: validates env, checks the DB when configured, then runs a
 poll loop (`Worker`) over a `JobSource` with bounded concurrency, dispatching to `JobHandler`s by type
-and draining in-flight work on SIGTERM/SIGINT within `WORKER_SHUTDOWN_TIMEOUT_MS`. M1 ships
-`UnconfiguredJobSource`, which never yields jobs. `--once` boots, polls once and exits (CI smoke test).
+and draining in-flight work on SIGTERM/SIGINT within `WORKER_SHUTDOWN_TIMEOUT_MS`. With `DATABASE_URL`
+set it uses `PostgresJobSource` (M7) on the durable `background_jobs` queue and registers the
+`agent.specialist` handler; without a database it idles on `UnconfiguredJobSource` and says so.
+`--once` boots, polls once and exits (CI smoke test). A failure that cannot even be recorded (database
+down) is logged, never thrown; the job's lease expires and it is handed out again.
 
-Planned M10 design (spec §13): a `background_jobs` table claimed with `FOR UPDATE SKIP LOCKED`, leases
-with expiry for crash recovery, idempotency keys with unique constraints, capped exponential retries,
-cancellation flags, per-step progress in `execution_steps`, and audit logging. This keeps the queue in
-Postgres (no extra infrastructure) and transactional with credit deductions (M11).
+**Queue (M7, spec §13).** `background_jobs` lives in Postgres (no extra infrastructure, transactional
+with the rows it serves — and with credit deductions in M11). Rules are in SQL, worker-only (not
+granted to API roles): `private.claim_background_jobs` (`FOR UPDATE SKIP LOCKED`, lease token +
+`locked_until`, attempts counted at claim, expired leases re-claimed while attempts remain, given up on
+the last attempt), `complete_background_job` (only under the current lease), `fail_background_job`
+(retry after a capped exponential backoff — 15 s, 30 s, 60 s … 10 min — up to `max_attempts`, default
+3; `last_error` is a stable slug, never a raw message). Each job has a unique idempotency key. M10 adds
+OAuth/email job types, cancellation by the user and follow-up scheduling on the same table.
 
 ## 11. Authentication, sessions and workspaces (M2)
 
@@ -558,9 +565,54 @@ A failing tool returns an error result to the model and never fails the turn.
 
 ## 11e. Agent orchestration and Activity (M7)
 
-`packages/agent/src/specialists.ts` owns a deterministic specialist registry and task router. The context specialist is always selected; other specialists are selected only when objective keywords match. The central M6 turn remains the user-facing assistant and uses the existing `AgentTool` / `authorizeToolCall` path. External actions remain disabled; no specialist can send or submit anything. M8–M10 specialists are registered for routing visibility but are marked unavailable until their actual capabilities ship, never represented as completed work.
+**Central orchestrator.** The M6 turn stays the only assistant the user talks to. Per request it
+selects specialists (`routeSpecialists`, `packages/agent/src/specialists.ts`): Context always, the
+others only when the request asks for their work (word-bounded cues; matching or applying to roles
+also brings in Discovery) — never all of them. The selection (1) limits the tools offered in the
+tool phase to those the selected specialists declare (`toolAccess`), (2) is told to the model as a
+WORK PLAN system message (what will run in the background, what is not available and must not be
+claimed), and (3) is recorded with the reply by `private.record_agent_execution` in the same
+transaction.
 
-Successful AI turns persist an `agent_executions` record and ordered `agent_execution_steps` in the same authenticated DB context as the assistant reply. Writes are performed only by `private.record_agent_execution`, which locks the user's conversation, rejects archived campaign scope, validates the plan, and writes an audit event. Both tables have RLS, authenticated SELECT only, and API reads are limited to the initiating member. `GET /api/workspaces/:workspaceId/agent/executions` and `/app/activity` expose these summaries. M7 plans run synchronously within the M6 request; durable background workers and retries remain M10. Campaign `lastExecutionAt` stays null until a real execution engine exists.
+**Specialist registry.** All nine spec roles are defined with responsibility, inputs, outputs,
+permission (`read` or `draft_only` — none may act outside ZUILT), tool access, failure handling,
+context boundary and the milestone that delivers them. Runnable in M7: **Context** (re-reads the
+scope and evaluates requirements), **CV intelligence** (readiness and extraction state of the CVs in
+scope, CV facts confirmed / awaiting review) and **Portfolio** (sources and projects; in a campaign
+only reuse-authorised projects). They analyse the user's real records deterministically — no AI call,
+no fabricated output. Discovery, Research, Matching (M8), Application, Communication (M9) and
+Follow-up (M10) are recorded as `unavailable` with plain copy; nothing is queued for them. The SQL
+function `private.agent_specialist_runnable` is the authority on what may be queued, so a client can
+never queue an unavailable specialist or write a result.
+
+**Background execution.** `record_agent_execution` inserts the `agent_executions` row, one
+`agent_execution_steps` row per selected specialist and one `background_jobs` row
+(`agent.specialist`, idempotency key `agent.specialist:<stepId>`) per runnable step. The worker
+claims jobs, and `createSpecialistJobHandler` (`packages/agent/src/orchestration.ts`) runs the
+specialist **as the requesting member** (`withUserContext`, RLS, the conversation's scope — the same
+boundary the central assistant has), bounded by a 30 s timeout. Results are written only by the
+worker under the job's lease (`private.record_agent_step_result`), so a re-claimed job cannot be
+written twice and members cannot forge specialist output.
+
+**Failure isolation.** One job per step: a failing specialist is retried with backoff, then only its
+step becomes `failed` (`close_agent_step_for_job`); the others continue. A member who lost access
+fails the step permanently with `access_revoked`; a deleted conversation cancels its jobs at claim
+time (`target_gone`). `private.settle_agent_execution` derives the execution status: `queued` →
+`running` → `completed` (all runnable steps done), `partially_completed` or `failed`. Every plan,
+specialist completion/failure and finished execution is audited.
+
+**Progress reporting.** `agent_executions` / `agent_execution_steps` have RLS: readable only by the
+member who asked (still a member); `background_jobs` is not readable by API roles at all. The reply's
+payload carries `orchestration.executionId`; `ConversationDetail.executions` carries live status, and
+the chat shows the work plan under the reply and refreshes every 4 s while work is open. `/app/activity`
+(and `GET /api/workspaces/:id/agent/executions`) lists the member's runs with each step's status and
+summary, refreshing while work is open and saying so when nothing has started for two minutes (worker
+not running). Specialists' internal reasoning is never stored or shown.
+
+**Usage and limits.** M7 specialists make no AI calls; enqueueing is bounded by the M6 AI-turn limits
+(at most three runnable steps per turn). Specialists that call AI in later milestones must use the
+`ai_usage_events` ledger and `begin_ai_call`-style limits. Campaign `lastExecutionAt` stays null until
+M8 discovery produces campaign-level results.
 
 ## 12. Security baseline (M1)
 
@@ -584,7 +636,7 @@ gated, cross-site campaign creation refused; M6: health reports `20261227000000`
 cross-site agent message refused). DB integration suites create and drop their own databases on the
 service container.
 
-## 14. Architectural decisions (M1–M6)
+## 14. Architectural decisions (M1–M7)
 
 | Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -616,6 +668,10 @@ service container.
 | M6: rate limits in SQL on a ledger table                                                            | Works across serverless instances; deleting chats cannot reset it                      | Limits are constants in the migration (change = new migration); mirrored in `AGENT_RATE_LIMITS` |
 | M6: AI suggestions need a verbatim quote from the user's own messages                               | Same grounding rule as M4; prompt injection cannot create facts                        | Paraphrased preferences are dropped; users can still state them or answer questions             |
 | M5: `@zuilt/campaigns/model` subpath for pure rules                                                 | Client components need labels/rules without bundling the DB service                    | Keep `model.ts` free of server imports                                                          |
+| M7: Postgres queue (`background_jobs`) built now, not in M10                                        | Spec requires specialists to run in the background; owner chose a Postgres queue       | M10 adds job types, user cancellation and scheduling on the same table                          |
+| M7: one job per specialist step; specialists read as the requester                                  | Failure isolation and the same RLS/scope boundary as the assistant                     | The worker's DB role must be able to `set role authenticated` (true for Supabase `postgres`)    |
+| M7: which specialists are runnable is decided in SQL                                                | Clients cannot queue unavailable work or forge results                                 | Adding a runnable specialist = new migration + runner + test                                    |
+| M7: specialists in M7 are deterministic analyses of the user's records                              | Honest output without an AI key; no fabricated discovery                               | Richer (AI) analysis arrives with the milestones that need it, on the usage ledger              |
 
 ## 15. Deployment
 

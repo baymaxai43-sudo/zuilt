@@ -4,13 +4,17 @@
  *   pnpm --filter @zuilt/worker dev          # watch mode
  *   node apps/worker/dist/main.js --once     # boot, validate, poll once, exit (smoke test)
  *
- * M1: validates env (fails fast), checks the database when configured, and runs
- * the poll loop against UnconfiguredJobSource. The durable queue is M10.
+ * Validates env (fails fast) and checks the database. With a database it runs the
+ * poll loop on the durable Postgres queue (PostgresJobSource) with the M7 specialist
+ * handler; without one it idles on UnconfiguredJobSource and says so.
  */
 import { EnvValidationError, getServerEnv, isDatabaseConfigured } from '@zuilt/config';
 import { checkDatabase, closeSql, getSql, sqlProbe } from '@zuilt/db';
 import { createLogger, isLogLevel } from '@zuilt/logger';
-import { UnconfiguredJobSource } from './jobs';
+import { hostname } from 'node:os';
+import { createSpecialistJobHandler, jobFailureReason } from '@zuilt/agent';
+import { UnconfiguredJobSource, type JobHandler, type JobSource } from './jobs';
+import { PostgresJobSource } from './postgres-source';
 import { Worker } from './worker';
 import { parsePort, startHealthServer } from './health-server';
 
@@ -36,22 +40,29 @@ async function main(): Promise<number> {
     bindings: { service: 'worker', appEnv: env.APP_ENV },
   });
 
+  let source: JobSource;
+  const handlers: JobHandler[] = [];
   if (isDatabaseConfigured(env)) {
-    const db = await checkDatabase(sqlProbe(getSql(env, 'zuilt-worker')), {
+    const sql = getSql(env, 'zuilt-worker');
+    const db = await checkDatabase(sqlProbe(sql), {
       timeoutMs: env.HEALTH_DB_TIMEOUT_MS,
       onError: (err) => logger.warn('database check failed', { err }),
     });
     logger.info('database check', { database: db });
+    source = new PostgresJobSource({
+      sql,
+      workerId: `${hostname()}:${process.pid}`.slice(0, 120),
+      reasonFor: jobFailureReason,
+    });
+    handlers.push(createSpecialistJobHandler({ sql }));
   } else {
-    logger.warn('DATABASE_URL is not set; running without a database');
+    logger.warn('DATABASE_URL is not set; the worker will idle (no job queue configured)');
+    source = new UnconfiguredJobSource();
   }
-
-  const source = new UnconfiguredJobSource();
-  logger.warn('no durable job source is configured yet (planned for M10); the worker will idle');
 
   const worker = new Worker({
     source,
-    handlers: [],
+    handlers,
     logger,
     pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
     concurrency: env.WORKER_CONCURRENCY,

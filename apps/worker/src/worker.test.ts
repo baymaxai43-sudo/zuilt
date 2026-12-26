@@ -96,3 +96,29 @@ describe('Worker', () => {
     expect(await worker.stop()).toBe(false);
   });
 });
+
+describe('Worker failure reporting', () => {
+  it('logs instead of crashing when a failure cannot be recorded', async () => {
+    const source = new TestSource();
+    source.fail = async () => {
+      throw new Error('database down');
+    };
+    source.queue.push(job('x', 'boom'));
+    const worker = new Worker({
+      ...base,
+      source,
+      handlers: [
+        {
+          type: 'boom',
+          handle: async () => {
+            throw new Error('handler failed');
+          },
+        },
+      ],
+      concurrency: 1,
+    });
+    expect(await worker.tick()).toBe(1);
+    expect(await worker.stop()).toBe(true);
+    expect(source.completed).toEqual([]);
+  });
+});

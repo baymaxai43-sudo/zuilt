@@ -6,8 +6,7 @@ import type { Route } from 'next';
  * (app/app/[section]/page.tsx) and never show sample data.
  */
 
-export type SectionSlug =
-  'opportunities' | 'applications' | 'activity' | 'integrations' | 'billing';
+export type SectionSlug = 'opportunities' | 'applications' | 'integrations' | 'billing';
 
 export interface NavItem {
   label: string;
@@ -37,13 +36,6 @@ export const UPCOMING_SECTIONS: Record<SectionSlug, UpcomingSection> = {
     milestone: 'M9',
     summary:
       'Tailored application drafts and the approvals you give before anything is sent on your behalf.',
-  },
-  activity: {
-    slug: 'activity',
-    label: 'Activity',
-    milestone: 'M7',
-    summary:
-      'What the assistant and its specialist agents did, step by step, so every action is traceable.',
   },
   integrations: {
     slug: 'integrations',

@@ -3,7 +3,7 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M6 done; M7 (Agent Orchestration) in review.**
+> **Status: in development — Milestones M1–M7 done; next: M8 (Opportunity Discovery and Research).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,
@@ -19,19 +19,25 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 > saved at the right scope (campaign context, campaign CV, or profile — never across scopes), and
 > Gemini replies with read-only tool calling and suggestions that stay unverified until you confirm
 > them. Without `GEMINI_API_KEY` the assistant says it is not configured and only shows the rule
-> checks. AI turns are rate limited per user and workspace. Later sections arrive in later
+> checks. AI turns are rate limited per user and workspace. M7 adds orchestration: for each request the
+> assistant selects only the specialists the task needs, queues the runnable ones (Context, CV
+> intelligence, Portfolio) on a Postgres-backed job queue that the worker runs in the background with
+> retries and crash recovery, isolates failures per specialist, and shows progress in the chat and in a
+> private Activity page. Specialists that arrive later (discovery, matching, applications, messages,
+> follow-ups) are shown as not available yet — never faked. Later sections arrive in later
 > milestones (see [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of
 > showing data.
 
-| Milestone                                | Status                                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------------------------- |
-| M1 Foundation and architecture           | Done                                                                                   |
-| M2 Authentication and workspace creation | Done                                                                                   |
-| M3 Workspace management                  | Done                                                                                   |
-| M4 Professional identity and CV library  | Done (live Supabase / Gemini / Firecrawl checks deferred)                              |
-| M5 Campaign management                   | Done (live Supabase checks deferred)                                                   |
-| M6 Central agent and context             | Done (live Supabase / Gemini checks deferred)                                          |
-| M7 Agent orchestration (routing, progress, Activity)                   | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
+| Milestone                                            | Status                                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| M1 Foundation and architecture                       | Done                                                                                   |
+| M2 Authentication and workspace creation             | Done                                                                                   |
+| M3 Workspace management                              | Done                                                                                   |
+| M4 Professional identity and CV library              | Done (live Supabase / Gemini / Firecrawl checks deferred)                              |
+| M5 Campaign management                               | Done (live Supabase checks deferred)                                                   |
+| M6 Central agent and context                         | Done (live Supabase / Gemini checks deferred)                                          |
+| M7 Agent orchestration (routing, progress, Activity) | Done (live Supabase / worker checks deferred)                                          |
+| M8 Opportunity discovery and research                | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
 
 ## Repository layout
 

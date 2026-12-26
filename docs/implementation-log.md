@@ -12,35 +12,84 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`) |
 | M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`) |
 | M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
-| M7 Agent orchestration                    | **In review**               | Draft PR          |
+| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)    |
+| M8 Opportunity discovery and research     | **Next**                    | —                 |
 
-M7 is being prepared on `m7-agent-orchestration`; it is not merged. Hark reviews and merges milestone PRs.
+From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
 
-**Next step — M8 Opportunity discovery and research** (spec §10, §18 M8; owner goal for M7–M8: work like an
-automated Jobberman — find jobs, match them to the CV and campaign, tailor, apply). Build on
-`packages/agent`. M7 implementation status and remaining work:
+**Next step — M8 Opportunity discovery and research** (spec §8, §9, §18 M8; owner goal: work like an
+automated Jobberman — find real jobs, match them to the campaign CV and profile, then M9 tailors and
+applies). Build on the M7 orchestration in `packages/agent`:
 
-- `specialists.ts` defines all nine specialists, responsibilities and deterministic intent routing; only relevant specialists are selected, with context always included. The existing `AgentTool` registry enforces scope. No external action tools were added; `EXTERNAL_ACTIONS_ENABLED` remains false and `authorizeToolCall` remains the execution gate for any future external tool.
-- Successful AI turns persist private `agent_executions` and `agent_execution_steps`; step summaries are stored in the assistant message payload and rendered in the conversation plus `/app/activity`. Specialists whose implementation belongs to M8–M10 are explicitly marked unavailable; M7 does not fabricate discovery or application results.
-- M7 planning runs in-request as an orchestration plan. The durable queue, retries, and truly background execution remain M10. No separate specialist AI calls exist yet, so the existing central AI call uses M6 `begin_ai_call` and `ai_usage_events` rate limits/ledger.
-- Campaign cards keep `lastExecutionAt` null because no durable/real specialist execution has run. M7 records plan activity, not execution of external work. Archive/delete running-execution guards are unnecessary for these synchronous completed plans; M10 must add them for queued/running work.
-
-## 2026-12-26 — M7 Agent Orchestration (draft implementation)
-
-**Branch:** `m7-agent-orchestration`, created from `main` at `85d7e242204029b178bf08cbcc0bcee0e823bb3a`.
-
-**Delivered in working tree:** specialist registry and routing; persisted, member-private orchestration plan and steps; `/api/workspaces/:workspaceId/agent/executions`; `/app/activity`; progress in central assistant messages; migration `20261228000000_agent_orchestration.sql`; M7 docs and CI Activity smoke check. External tools remain disabled and no M8/M9/M10 capability is represented as implemented.
-
-**Verification:** Not run. Sandbox dependency installation was killed for memory pressure; no Node project checks or Postgres integration run. No live Supabase/database was accessed. These files must not be merged until CI is green and the added Postgres tests verify grants, RLS, owner isolation, audit and cross-workspace behavior. Draft PR is not yet open.
-
-**Next step — M8:** real opportunity-source adapters and ingestion, normalization, deduplication, company research, and campaign matching; preserve campaign authorization and never invent listings.
+- **Specialists plug in; they are not new agents.** Add runners for `discovery`, `research` and
+  `matching` to `SPECIALIST_RUNNERS` (`specialist-runners.ts`), flip `runnable` in `specialists.ts`
+  and `private.agent_specialist_runnable` in a **new** migration (never edit `20261228000000`). Each
+  runner reads as the requesting member (`SpecialistInput.actor`, RLS, conversation scope) and
+  returns `{ summary, output }`; results are written by the worker under the job lease.
+- **Sources behind adapters** (Firecrawl, search providers; "not configured" without keys), SSRF-safe
+  like M4's portfolio client; never invent listings — store source URL and retrieval time.
+- **AI calls in specialists** must be rate limited and recorded in `ai_usage_events` (extend
+  `feature`; add a worker-side begin/finish that does not need a conversation lock).
+- **Queue:** jobs are `background_jobs` rows (`private.claim_background_jobs` etc.); add job types to
+  its check constraint in the new migration. Set campaign `lastExecutionAt` / discovered counts from
+  real results. External actions stay behind `authorizeToolCall` / `campaignRequiresApproval`.
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
-(then `pnpm db:migrate` applies M1–M6, including the `cv-files` bucket and storage policies),
+(then `pnpm db:migrate` applies M1–M7, including the `cv-files` bucket and storage policies),
 `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (required to test M4 extraction and the M6 agent
 for real), `FIRECRAWL_API_KEY`, and creating the Vercel (web) and Rumpty (worker) services. See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-26 — M7 Agent Orchestration
+
+**Built by** the owner's other coding agent (PR #9, head `84ecc71`: specialist registry, keyword
+routing, synchronous plan records, Activity page); **reviewed and completed by Hark** on the same
+branch. The PR as opened did not parse (missing `});` in the agent DB test), its CI was red, it had not
+been run, and it did not meet "specialists operate in the background" or "failed specialists do not
+crash unrelated tasks" (plans were recorded as already completed; nothing executed). Hark kept the
+registry/routing/Activity idea and rebuilt the execution path. No live database or model was used.
+
+**Delivered**
+
+- Migration `20261228000000_agent_orchestration` (rewritten before merge): `background_jobs` (durable
+  Postgres queue: lease token + expiry, attempts/max_attempts, run_after backoff, unique idempotency
+  key; no API-role access), `agent_executions`, `agent_execution_steps` (RLS: requester-only reads;
+  SELECT only); `private.record_agent_execution` (authenticated; conversation owner; validates the
+  plan; SQL decides runnable vs unavailable; queues one job per runnable step; audited); worker-only
+  `claim_background_jobs` (SKIP LOCKED, lease recovery, cancels jobs whose step is gone),
+  `complete_background_job`, `fail_background_job` (retry with backoff, then fail only that step),
+  `record_agent_step_result` (lease-checked); internal `settle_agent_execution`,
+  `close_agent_step_for_job`, `agent_specialist_runnable`, `agent_specialist_unavailable_copy`.
+  Audit: `agent.execution_planned`, `agent.specialist_completed|failed|cancelled`,
+  `agent.execution_finished`.
+- `packages/agent`: `specialists.ts` (nine roles with responsibility, inputs, outputs, permission,
+  tool access, failure handling, context boundary, milestone; word-bounded routing; tool filtering;
+  plan), `specialist-runners.ts` (Context, CV intelligence, Portfolio — deterministic analyses of the
+  user's records), `orchestration.ts` (`createSpecialistJobHandler`: runs as the requester, 30 s
+  timeout, `access_revoked` on lost access, lease-checked writes; `jobFailureReason`); the engine
+  records the plan with the reply and gives the model a WORK PLAN (what runs, what is unavailable and
+  must not be claimed); `listAgentExecutions` + `ConversationDetail.executions` (live status);
+  `@zuilt/agent/specialists` export for client labels.
+- `apps/worker`: `PostgresJobSource` (claim/complete/fail via the SQL functions, backoff 15 s → 10 min),
+  `ClaimedJob.leaseToken`; `main.ts` uses the queue + specialist handler when `DATABASE_URL` is set;
+  `Worker` logs instead of crashing when a failure cannot be recorded. Dependencies: `@zuilt/agent`,
+  `fflate` (bundled workspace code needs it at runtime; checked with `pnpm deploy --prod` + `--once`).
+- `apps/web`: `/app/activity` (`ActivityFeed`, refreshes while work is open, says when nothing has
+  started for 2 min), the work plan with live step status under each reply (refreshes while open),
+  `GET /api/workspaces/:id/agent/executions`; Activity removed from the "upcoming" placeholders.
+- CI smoke: health reports migration `20261228000000`; `/app/activity` is gated.
+
+**Tests** — 380 total (353 on `main` before M7), all run against throwaway Postgres (17 locally, 16 in
+CI): `packages/agent/src/orchestration.integration.test.ts` (8: grants/RLS, selection and queueing,
+background run on real CV/portfolio records, retry then isolated failure, timeout, lease-expiry
+recovery and lost-lease refusal, access revocation and deleted-conversation cancellation, Activity
+privacy and SQL validation), `specialists.test.ts` (10), `apps/worker/src/postgres-source.integration.test.ts`
+(2: Worker + PostgresJobSource end to end, restart recovery), `postgres-source.test.ts` (1), worker
+failure reporting (1), web API route test for plans and Activity privacy (1), navigation test updated.
+
+**Deferred:** see [deferred.md](deferred.md) (M7). Applying the migration to the live project and the
+deployed worker against Supabase are owner steps.
 
 ## 2026-12-26 — M6 Central Agent and Context Intelligence
 

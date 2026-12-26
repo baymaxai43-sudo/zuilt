@@ -520,11 +520,21 @@ status: open|answered|dismissed, answer, askedInMessageId, answeredAt, createdAt
 id, target: campaign_context|profile_fact, text, evidence, confidence, status:
 unverified|confirmed|rejected|removed, messageId }`. `Requirement = { key, label, status:
 satisfied|missing|contradictory, blocking, detail }`. `ConversationDetail = { conversation,
-messages, clarifications, suggestions, assessment: { requirements, blocked }, aiConfigured }`.
+messages, clarifications, suggestions, executions, assessment: { requirements, blocked }, aiConfigured }`.
 
 ### `GET /api/workspaces/:workspaceId/agent/executions` (M7)
 
-Returns the signed-in member's latest 50 orchestration records for this workspace. Other members' agent histories are not exposed. `200 { executions: [{ id, objective, status, createdAt, completedAt, conversationId, campaignId, steps: [{ specialist, status, summary, createdAt }] }] }`. Steps are recorded work-plan/progress summaries; a specialist marked `unavailable` was not run. Durable background execution is M10.
+The signed-in member's own orchestration runs in this workspace, newest first (at most 50). Other
+members' activity is never returned (RLS); non-members get `404 workspace_not_found`.
+`200 { executions: AgentExecution[] }` with
+`AgentExecution = { id, objective, status: queued|running|completed|partially_completed|failed|cancelled,
+conversationId, campaign: { id, name } | null, createdAt, startedAt, completedAt, steps: Step[] }` and
+`Step = { id, specialist, status: queued|running|completed|unavailable|failed|cancelled, summary,
+output, errorReason, attempts, startedAt, finishedAt }`. `unavailable` means the specialist's
+capability arrives in a later milestone and nothing ran; `output` is the specialist's structured
+result (counts, ids, statuses), never internal reasoning. `ConversationDetail` (all conversation
+routes) also carries `executions` for that conversation, and each assistant reply's
+`payload.orchestration = { executionId, steps: [{ specialist, status }] }` is the plan as recorded.
 
 ### `GET /api/workspaces/:workspaceId/agent/status`
 

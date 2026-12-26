@@ -292,4 +292,36 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
     });
     ai = notConfigured;
   });
+
+  it('M7: a reply carries its work plan; Activity lists it for the requester only', async () => {
+    const { ws, owner, member, outsider } = await team();
+    ai = replying;
+    const w = { workspaceId: ws };
+    const conv = await owner.browser.call(routes.createConversation, { params: w, body: {} });
+    const c = { ...w, conversationId: conv.body.data.conversation.id as string };
+    const sent = await owner.browser.call(routes.postAgentMessage, {
+      params: c,
+      body: { content: 'Find remote jobs that match my CV' },
+    });
+    expect(sent.status).toBe(201);
+    expect(sent.body.data.executions).toHaveLength(1);
+    const execution = sent.body.data.executions[0];
+    expect(
+      execution.steps.map((s: { specialist: string; status: string }) => [s.specialist, s.status]),
+    ).toEqual([
+      ['context', 'queued'],
+      ['discovery', 'unavailable'],
+      ['cv_intelligence', 'queued'],
+      ['matching', 'unavailable'],
+    ]);
+
+    const mine = await owner.browser.call(routes.listAgentExecutions, { params: w });
+    expect(mine.status).toBe(200);
+    expect(mine.body.data.executions.map((e: { id: string }) => e.id)).toEqual([execution.id]);
+    const theirs = await member.browser.call(routes.listAgentExecutions, { params: w });
+    expect(theirs.body.data.executions).toEqual([]);
+    const outside = await outsider.browser.call(routes.listAgentExecutions, { params: w });
+    expect(outside.status).toBe(404);
+    ai = notConfigured;
+  });
 });

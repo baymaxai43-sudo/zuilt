@@ -36,7 +36,10 @@ const REASONS: Record<AgentErrorReason, { code: ErrorCode; message: string }> = 
   invalid_clarification: { code: 'VALIDATION_ERROR', message: 'That question could not be saved.' },
   invalid_answer: { code: 'VALIDATION_ERROR', message: 'Check your answer and try again.' },
   invalid_proposal: { code: 'VALIDATION_ERROR', message: 'That suggestion could not be saved.' },
-  invalid_execution: { code: 'VALIDATION_ERROR', message: 'The assistant work plan could not be saved.' },
+  invalid_execution: {
+    code: 'VALIDATION_ERROR',
+    message: 'The assistant work plan could not be saved.',
+  },
   rate_limited: {
     code: 'RATE_LIMITED',
     message: `You are sending messages faster than the assistant allows (${AGENT_RATE_LIMITS.perUserPerMinute} a minute, ${AGENT_RATE_LIMITS.perUserPerDay} a day). Try again shortly.`,
