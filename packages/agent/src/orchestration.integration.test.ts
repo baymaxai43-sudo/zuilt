@@ -201,30 +201,31 @@ describe.skipIf(!baseUrl)('agent orchestration (TEST_DATABASE_URL)', () => {
     const campaign = await newCampaign(owner);
     const { conv, execution, provider } = await ask(
       owner,
-      'Find frontend jobs and match them with my CV',
+      'Find frontend jobs, match them with my CV and write a cover letter',
       campaign.id,
     );
     expect(execution).toMatchObject({
       status: 'queued',
       conversationId: conv.id,
       campaign: { id: campaign.id },
-      objective: 'Find frontend jobs and match them with my CV',
+      objective: 'Find frontend jobs, match them with my CV and write a cover letter',
     });
     expect(execution.steps.map((s) => [s.specialist, s.status])).toEqual([
       ['context', 'queued'],
-      ['discovery', 'unavailable'],
+      ['discovery', 'queued'],
       ['cv_intelligence', 'queued'],
-      ['matching', 'unavailable'],
+      ['matching', 'queued'],
+      ['application', 'unavailable'],
     ]);
     // Unavailable work is said plainly; the model is told not to claim it.
-    expect(execution.steps[1]!.summary).toMatch(/not available yet/);
+    expect(execution.steps[4]!.summary).toMatch(/not available yet/);
     const plan = provider.requests.at(-1)!.messages.find((m) => m.content.startsWith('WORK PLAN'));
-    expect(plan?.content).toMatch(/NOT available in this version: Discovery, Matching/);
+    expect(plan?.content).toMatch(/NOT available in this version: Application/);
 
     const jobs = await sql<{ status: string; idempotency_key: string; workspace_id: string }[]>`
       select j.status, j.idempotency_key, j.workspace_id from public.background_jobs j
       join public.agent_execution_steps s on s.job_id = j.id where s.execution_id = ${execution.id}`;
-    expect(jobs).toHaveLength(2);
+    expect(jobs).toHaveLength(4);
     expect(jobs.every((j) => j.status === 'queued' && j.workspace_id === ws)).toBe(true);
     expect(jobs.every((j) => j.idempotency_key.startsWith('agent.specialist:'))).toBe(true);
 
@@ -470,7 +471,7 @@ describe.skipIf(!baseUrl)('agent orchestration (TEST_DATABASE_URL)', () => {
     });
     // Only runnable specialists get a job; unavailable ones are recorded, never queued.
     const before = await sql`select count(*)::int as n from public.background_jobs`;
-    await record(owner, conv.id, ['context', 'discovery']);
+    await record(owner, conv.id, ['context', 'application']);
     const after = await sql`select count(*)::int as n from public.background_jobs`;
     expect(after[0]!.n - before[0]!.n).toBe(1);
   });
