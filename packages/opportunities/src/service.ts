@@ -47,6 +47,8 @@ export interface OpportunityView {
   campaignId: string;
   title: string;
   company: string | null;
+  /** Key of the company's research notes (CompanyResearchView.companyKey). */
+  companyKey: string | null;
   description: string | null;
   location: string | null;
   workArrangement: WorkArrangement | null;
@@ -178,6 +180,7 @@ export function toOpportunity(r: OpportunityRow, sources: SourceRow[]): Opportun
     campaignId: r.campaign_id,
     title: r.title,
     company: r.company,
+    companyKey: r.company ? companyKey(r.company) : null,
     description: r.description,
     location: r.location,
     workArrangement: r.work_arrangement,

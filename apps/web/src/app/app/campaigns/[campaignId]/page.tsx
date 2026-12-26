@@ -5,6 +5,7 @@ import { AppError } from '@zuilt/errors';
 import { getCampaignContext } from '@zuilt/campaigns';
 import { AUTOMATION_MODE_COPY } from '@zuilt/campaigns/model';
 import { listCvs } from '@zuilt/identity';
+import { listCampaignOpportunities } from '@zuilt/opportunities';
 import { uuidParam } from '@zuilt/workspaces';
 import { CampaignStatusBadge, targetLine } from '@/components/campaign-card';
 import {
@@ -14,6 +15,7 @@ import {
   CampaignForm,
   CampaignLifecycle,
 } from '@/components/campaigns';
+import { CampaignOpportunitiesPanel } from '@/components/opportunities';
 import { CATEGORY_FORMS } from '@/components/profile-editor';
 import { Alert, Card } from '@/components/ui';
 import { defaultServices } from '@/lib/server/services';
@@ -40,7 +42,10 @@ export default async function CampaignPage({ params }: Props) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
     throw error;
   }
-  const cvs = await listCvs(sql, actor, active.workspaceId);
+  const [cvs, opportunities] = await Promise.all([
+    listCvs(sql, actor, active.workspaceId),
+    listCampaignOpportunities(sql, actor, active.workspaceId, parsed.data),
+  ]);
   const { campaign: c } = bundle;
 
   return (
@@ -73,6 +78,21 @@ export default async function CampaignPage({ params }: Props) {
       {c.status === 'archived' ? (
         <Alert tone="info">This campaign is archived and read-only. Restore it to change it.</Alert>
       ) : null}
+
+      <Card>
+        <h2 className="text-lg font-semibold">Opportunities</h2>
+        <p className="mb-4 mt-1 text-sm text-muted">
+          Real openings found for this campaign, each with the link it came from and when it was
+          retrieved. Scores are rule-based estimates from the listing text, not guarantees.
+        </p>
+        <CampaignOpportunitiesPanel
+          workspaceId={active.workspaceId}
+          campaignId={c.id}
+          initial={opportunities}
+          canSearch={c.status === 'active'}
+          canEdit={c.permissions.canEdit}
+        />
+      </Card>
 
       <Card>
         <h2 className="text-lg font-semibold">CVs for this campaign</h2>

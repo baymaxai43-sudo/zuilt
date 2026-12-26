@@ -71,6 +71,9 @@ importers:
       '@zuilt/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@zuilt/opportunities':
+        specifier: workspace:*
+        version: link:../../packages/opportunities
       '@zuilt/workspaces':
         specifier: workspace:*
         version: link:../../packages/workspaces

@@ -41,6 +41,7 @@ import { safeNextPath } from '@/lib/auth/redirects';
 import { createAgentRoutes } from './agent-routes';
 import { createCampaignRoutes } from './campaign-routes';
 import { createIdentityRoutes } from './identity-routes';
+import { createOpportunityRoutes } from './opportunity-routes';
 import type { WebServices } from './services';
 import {
   ACTIVE_WORKSPACE_COOKIE,
@@ -132,6 +133,7 @@ export function createRoutes(services: WebServices) {
     ...createCampaignRoutes(services),
     // ---- M6: central agent (agent-routes.ts) ----
     ...createAgentRoutes(services),
+    ...createOpportunityRoutes(services),
 
     // ---- Authentication ------------------------------------------------------
     register: route(async (ctx) => {
