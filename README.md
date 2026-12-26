@@ -116,8 +116,9 @@ Every variable is listed (without values) in [`.env.example`](.env.example) and 
   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL`, `DATABASE_SSL=require`,
   `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`). Health check: `/api/health`.
 - **Worker → Rumpty.** `render.yaml` is the Blueprint: one background worker for `apps/worker`.
-  Secrets are declared with `sync: false`; enter their values in Rumpty. The worker idles until the
-  durable queue lands (M10).
+  Secrets are declared with `sync: false`; enter their values in Rumpty (including `APP_URL` and the
+  two public Supabase values, which production config validation requires). The worker idles until
+  the durable queue lands (M10).
 - **Migrations** are a manual, idempotent step from a trusted machine:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate`. CI and the deployments never migrate the live
   database.

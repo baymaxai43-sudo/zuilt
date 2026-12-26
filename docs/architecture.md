@@ -623,8 +623,12 @@ The web app and the worker deploy separately:
 - **Worker — Rumpty.** `render.yaml` (Rumpty's Blueprint file) defines one background worker
   (`type: worker`) for `apps/worker`: build `corepack enable && pnpm install --frozen-lockfile &&
 pnpm --filter @zuilt/worker build`, start `pnpm --filter @zuilt/worker start`, Node 22.12.0.
-  Secrets are declared `sync: false` (values are entered in Rumpty, never committed). Until M10 the
-  worker idles (`UnconfiguredJobSource`).
+  Secrets are declared `sync: false` (values are entered in Rumpty, never committed). Besides the
+  worker's own variables (`DATABASE_URL`, `DATABASE_SSL=require`, `APP_ENV=production`,
+  `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`) it declares `APP_URL`,
+  `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, because the shared environment
+  validation requires them when `APP_ENV=production` (the worker refuses to boot without them).
+  Until M10 the worker idles (`UnconfiguredJobSource`).
 - **Migrations are a manual step**, never run by CI or by either deployment:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate` from a trusted machine. The runner is
   idempotent (applied versions are skipped).
