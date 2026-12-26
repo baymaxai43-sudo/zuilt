@@ -16,7 +16,7 @@ services:
   - type: worker
     name: zuilt-worker
     runtime: node
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @zuilt/worker build
+    buildCommand: npm install -g pnpm@10.34.10 && pnpm install --frozen-lockfile && pnpm --filter @zuilt/worker build
     startCommand: pnpm --filter @zuilt/worker start
     envVars:
       - key: NODE_VERSION
