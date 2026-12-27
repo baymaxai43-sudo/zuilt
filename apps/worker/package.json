@@ -2,6 +2,7 @@
   "name": "@zuilt/worker",
   "version": "0.1.0",
   "private": true,
+  "description": "ZUILT backend service for Rumpty: the HTTP API (@zuilt/api) and the background job worker in one process.",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
@@ -11,7 +12,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "@zuilt/agent": "workspace:*",
+    "@zuilt/api": "workspace:*",
     "@zuilt/config": "workspace:*",
     "@zuilt/db": "workspace:*",
     "@zuilt/errors": "workspace:*",

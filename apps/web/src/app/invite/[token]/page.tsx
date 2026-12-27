@@ -1,10 +1,10 @@
 import type { Metadata, Route } from 'next';
 import Link from 'next/link';
 import { isAppError } from '@zuilt/errors';
-import { previewInvitation, type InvitationPreview } from '@zuilt/workspaces';
+import type { InvitationPreview } from '@zuilt/workspaces';
 import { Alert, Brand, Card, NotConfiguredNotice, PageShell } from '@/components/ui';
 import { AcceptInvitationButton } from '@/components/workspace-forms';
-import { defaultServices } from '@/lib/server/services';
+import { backendData } from '@/lib/server/backend';
 import { getViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Invitation', referrer: 'no-referrer' };
@@ -27,7 +27,11 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
 
   let invitation: InvitationPreview | null = null;
   try {
-    invitation = await previewInvitation(defaultServices.sql(), token);
+    // The token travels in the JSON body (never the URL), so it does not reach access logs.
+    ({ invitation } = await backendData<{ invitation: InvitationPreview }>(
+      '/api/invitations/preview',
+      { body: { token }, session: { token: null, workspaceId: undefined } },
+    ));
   } catch (error) {
     if (!(isAppError(error) && error.code === 'NOT_FOUND')) throw error;
   }

@@ -1,11 +1,13 @@
 # Rumpty Blueprint for ZUILT.
 #
-# Deploy split: the web app (apps/web) runs on Vercel; ONLY the background worker
-# (apps/worker) runs on Rumpty. This file defines that worker and nothing else.
+# Deploy split: the web app (apps/web) runs on Vercel; the BACKEND runs on Rumpty as
+# ONE web service (apps/worker): the HTTP API that the web app calls (every /api/*
+# data route, /health) and the background job worker, in the same process. This file
+# defines that service and nothing else.
 #
-# The worker is a skeleton until M10: it validates its environment, checks the
-# database when configured and idles (UnconfiguredJobSource yields no jobs). The
-# durable Postgres-backed queue lands in M10.
+# The API authenticates each request with the user's Supabase access token
+# (Authorization: Bearer), verified with Supabase Auth, and only accepts browser
+# requests from CORS_ALLOWED_ORIGINS (the web app's exact origin(s), comma-separated).
 #
 # Secrets are declared with `sync: false`: Rumpty asks for their values when the
 # Blueprint is applied. Never put secret values in this file.
@@ -13,20 +15,33 @@
 # Migrations are NOT run here. Apply them manually and deliberately from a trusted
 # machine: `DATABASE_URL=... DATABASE_SSL=require pnpm db:migrate` (idempotent).
 services:
-  - type: worker
-    name: zuilt-worker
+  - type: web
+    name: zuilt-backend
     runtime: node
     buildCommand: npm install -g pnpm@10.34.10 && pnpm install --frozen-lockfile && pnpm --filter @zuilt/worker build
     startCommand: pnpm --filter @zuilt/worker start
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 22.12.0
       - key: APP_ENV
         value: production
+      # Public https URL of the web app (invitation links point here).
+      - key: APP_URL
+        sync: false
+      # Exact origin(s) of the web app, comma-separated, e.g. https://zuilt.example.com
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_SSL
         value: require
+      # Supabase project URL and anon key: used to verify access tokens and to reach
+      # CV storage as the user.
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
@@ -34,12 +49,4 @@ services:
       - key: FIRECRAWL_API_KEY
         sync: false
       - key: SERPER_API_KEY
-        sync: false
-      # Required at boot by the shared environment validation when APP_ENV=production
-      # (packages/config/src/env.ts), even though the worker skeleton does not use them yet.
-      - key: APP_URL
-        sync: false
-      - key: NEXT_PUBLIC_SUPABASE_URL
-        sync: false
-      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
         sync: false

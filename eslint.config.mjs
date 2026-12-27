@@ -43,10 +43,42 @@ export default tseslint.config(
       ...nextPlugin.configs['core-web-vitals'].rules,
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
+      // The web app has no database and no provider keys: every data call goes to the
+      // backend API on Rumpty. Service packages may only be imported for their types or
+      // through their pure subpaths (…/model, …/specialists, …/permissions, …/schemas).
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            ...['@zuilt/db', '@zuilt/ai', '@zuilt/api', 'postgres'].map((name) => ({
+              name,
+              message: 'apps/web has no database or provider access; call the backend API.',
+            })),
+            ...[
+              '@zuilt/agent',
+              '@zuilt/campaigns',
+              '@zuilt/identity',
+              '@zuilt/opportunities',
+              '@zuilt/workspaces',
+            ].map((name) => ({
+              name,
+              allowTypeImports: true,
+              message:
+                'Import types only, or a pure subpath; data comes from the backend API (lib/server/backend.ts, lib/client/api.ts).',
+            })),
+          ],
+          patterns: [
+            {
+              group: ['@zuilt/db/*', '@zuilt/ai/*', '@zuilt/api/*', '@zuilt/*/testing'],
+              message: 'apps/web has no database or provider access; call the backend API.',
+            },
+          ],
+        },
+      ],
     },
   },
   {
-    // Packages and the worker must not import the web app.
+    // Packages and the backend service must not import the web app.
     files: ['packages/**/*.ts', 'apps/worker/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: ['@zuilt/web', '@/*', '**/apps/web/**'] }],

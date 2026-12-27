@@ -33,6 +33,10 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 > Discovery says "not configured" until `SERPER_API_KEY` is set. Later sections arrive in later
 > milestones (see [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of
 > showing data.
+>
+> **Hosting split (2026-12-27):** the web app on Vercel holds no database or provider keys; it calls
+> the backend HTTP API on Rumpty with the signed-in user's Supabase access token. The backend (one
+> service: API + job worker) holds the database connection and every provider key.
 
 | Milestone                                            | Status                                                                                 |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -50,9 +54,10 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 
 ```
 apps/
-  web/        Next.js (App Router) web app + typed API routes (/api/*)
-  worker/     Background worker skeleton (durable queue lands in M10)
+  web/        Next.js (App Router) web app on Vercel: UI, sign-in, calls the backend API (no database)
+  worker/     Backend service on Rumpty: serves the HTTP API (@zuilt/api) + runs the job worker
 packages/
+  api/        Backend HTTP API: routes (/api/*), router, CORS, bearer-token auth, /health, node:http
   config/     Environment validation (zod) and static app config
   errors/     Typed application errors + API envelope
   logger/     Structured JSON logger with secret redaction
@@ -67,8 +72,8 @@ supabase/
   migrations/ SQL migrations (Supabase CLI layout)
   ci/         Vanilla-Postgres shim for CI only (Supabase roles/auth stubs)
 docs/         Spec, milestones, architecture, API, implementation log, deferred work
-render.yaml   Rumpty Blueprint (background worker only)
-Dockerfile    Worker-only image for Rumpty Deployments (no web app)
+render.yaml   Rumpty Blueprint (one web service: backend API + worker)
+Dockerfile    Backend image for Rumpty (API + worker; no web app)
 AGENTS.md     Rules for coding agents contributing a milestone
 scripts/      Repository tooling (secret scan)
 ```
@@ -83,13 +88,20 @@ scripts/      Repository tooling (secret scan)
 
 ```bash
 pnpm install
-cp .env.example apps/web/.env.local   # fill in what you have; empty values are treated as unset
-pnpm dev                              # http://localhost:3000, health at /api/health
-pnpm dev:worker                       # worker skeleton (idles until M10)
+cp .env.example .env                  # backend: database, provider keys, Supabase URL/anon key
+cp .env.example apps/web/.env.local   # web: NEXT_PUBLIC_API_URL + Supabase URL/anon key
+pnpm dev:worker                       # backend API on http://localhost:4000 (/health) + job worker
+pnpm dev                              # web app on http://localhost:3000
 ```
 
-Sign-in needs a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and
-`DATABASE_URL` (the project's Postgres, `postgres` role), then run `pnpm db:migrate`. In the Supabase
+Empty values are treated as unset. In development the web app calls the API at
+`http://localhost:4000` and the API accepts browser calls from `http://localhost:3000` (override with
+`NEXT_PUBLIC_API_URL` / `CORS_ALLOWED_ORIGINS`). The dev backend reads `.env` through your shell or
+tooling (for example `set -a; . ./.env; set +a`).
+
+Sign-in needs a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+for both processes and `DATABASE_URL` (the project's Postgres, `postgres` role) for the backend, then
+run `pnpm db:migrate`. In the Supabase
 dashboard add `<APP_URL>/auth/callback` to the redirect URLs. Without Supabase variables the sign-in
 pages say that authentication is not configured.
 
@@ -98,7 +110,7 @@ CV files go to the private Supabase Storage bucket `cv-files`, created (with its
 service-role key is needed. Set `GEMINI_API_KEY` to enable CV/portfolio extraction and
 `FIRECRAWL_API_KEY` to enable portfolio reading; without them the app says so and extracts nothing.
 
-Without `DATABASE_URL` the app still starts and `/api/health` reports `degraded` with
+Without `DATABASE_URL` the backend still starts and `/health` reports `degraded` with
 `database: not_configured`. With `APP_ENV=production`, missing/invalid configuration stops the
 server at boot with a list of the offending variable names (never their values).
 
@@ -109,7 +121,7 @@ server at boot with a list of the offending variable names (never their values).
 | `pnpm lint`                    | ESLint across the monorepo (zero warnings allowed)                  |
 | `pnpm typecheck`               | `tsc --noEmit` in every package (strict)                            |
 | `pnpm test`                    | Vitest in every package                                             |
-| `pnpm build`                   | Next.js production build + worker bundle                            |
+| `pnpm build`                   | Next.js production build + backend (API + worker) bundle            |
 | `pnpm db:migrate`              | Apply pending migrations to `DATABASE_URL`                          |
 | `pnpm db:migrate --ci-shim`    | Same, after creating Supabase roles/auth stubs (vanilla Postgres)   |
 | `pnpm check:secrets`           | Fail if tracked files contain secret-shaped strings or `.env` files |
@@ -121,22 +133,23 @@ with a service container). Never point it at a real project: the tests apply mig
 ## Environment variables
 
 Every variable is listed (without values) in [`.env.example`](.env.example) and validated by
-[`packages/config/src/env.ts`](packages/config/src/env.ts). Secrets are server-only; a secret-looking
-`NEXT_PUBLIC_*` variable is rejected at startup.
+[`packages/config/src/env.ts`](packages/config/src/env.ts) (a web schema for Vercel, a server schema
+for the backend). Secrets live only on the backend; a secret-looking `NEXT_PUBLIC_*` variable is
+rejected at startup.
 
 ## Deploy
 
 - **Web app → Vercel.** Import the repository, set **Root Directory** to `apps/web` (framework:
-  Next.js) and add the variables from `.env.example` (`APP_ENV=production`, `APP_URL`,
-  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL`, `DATABASE_SSL=require`,
-  `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`). Health check: `/api/health`.
-- **Worker on Rumpty without a Blueprint:** create a Deployment from this repo and let it build the root
-  `Dockerfile`, which builds and runs only `apps/worker`. If the host requires a port, set `PORT`; the
-  worker then answers `GET /health` with 200. Set the same env vars as in `render.yaml`.
-- **Worker → Rumpty.** `render.yaml` is the Blueprint: one background worker for `apps/worker`.
-  Secrets are declared with `sync: false`; enter their values in Rumpty (including `APP_URL` and the
-  two public Supabase values, which production config validation requires). The worker idles until
-  the durable queue lands (M10).
+  Next.js) and set `APP_ENV=production`, `APP_URL` (https), `NEXT_PUBLIC_API_URL` (the backend's https
+  URL), `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The web app needs **no**
+  `DATABASE_URL`, `DATABASE_SSL`, `GEMINI_*`, `FIRECRAWL_API_KEY` or `SERPER_API_KEY`; remove them from
+  Vercel. Liveness: `/api/health/live`.
+- **Backend → Rumpty.** One web service for `apps/worker` (HTTP API + job worker in one process):
+  `render.yaml` is the Blueprint (`type: web`, health check `/health`), or create a Deployment that
+  builds the root `Dockerfile`. Set `APP_ENV=production`, `APP_URL`, `CORS_ALLOWED_ORIGINS` (the web
+  app's exact https origin, comma-separated if several), `DATABASE_URL`, `DATABASE_SSL=require`,
+  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`,
+  `FIRECRAWL_API_KEY`, `SERPER_API_KEY`. Rumpty sets `PORT`. Secrets are declared `sync: false`.
 - **Migrations** are a manual, idempotent step from a trusted machine:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate`. CI and the deployments never migrate the live
   database.

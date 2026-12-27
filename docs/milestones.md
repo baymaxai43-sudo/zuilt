@@ -28,8 +28,12 @@ updates statuses when a milestone PR is merged.
   external action, count actions per day transactionally and record the authorisation with each action.
 - **Product goal for M7–M8: work like an automated Jobberman.** Agents find jobs, match them to the
   user's CV and campaign, tailor applications and apply — within the campaign's automation permission.
-- **Hosting:** web app on **Vercel** (Root Directory `apps/web`, Next.js); only the **worker on Rumpty**
-  via the Blueprint `render.yaml`. Migrations are a manual step; CI never touches the live database.
+- **Hosting (updated 2026-12-27):** web app on **Vercel** (Root Directory `apps/web`, Next.js) with
+  no database or provider keys; the **backend on Rumpty** as one service (`apps/worker`: the HTTP API
+  from `packages/api` + the job worker) via `render.yaml` / the root `Dockerfile`. The web app calls
+  the API with the user's Supabase access token (bearer); CORS is an exact allow-list
+  (`CORS_ALLOWED_ORIGINS`). Draft PR "Backend API on Rumpty" is **In review**. Migrations are a manual
+  step; CI never touches the live database.
 - **AI:** Gemini only (`GEMINI_API_KEY`, `GEMINI_MODEL`; the owner sets the model in the environment — the code default
   `gemini-2.5-flash` is retired and only a fallback when `GEMINI_MODEL` is unset) behind the
   `AiProvider` abstraction; no fallback provider. Never name the model's company in user-facing copy.

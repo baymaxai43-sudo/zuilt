@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { RegisterForm } from '@/components/auth-forms';
 import { Brand, Card, NotConfiguredNotice, PageShell } from '@/components/ui';
 import { safeNextPath } from '@/lib/auth/redirects';
-import { emailSchema } from '@zuilt/workspaces';
+import { emailSchema } from '@zuilt/workspaces/schemas';
 import { getViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Create account' };

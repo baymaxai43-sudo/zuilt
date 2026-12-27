@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { getProfile, listPortfolio } from '@zuilt/identity';
+import type { PortfolioSourceView, ProfileView } from '@zuilt/identity';
 import {
   AddFactForm,
   PortfolioPanel,
@@ -8,8 +8,7 @@ import {
   ReviewQueue,
 } from '@/components/profile-editor';
 import { Card } from '@/components/ui';
-import { defaultServices, identityCapabilities } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData, type IdentityCapabilities } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Professional profile' };
@@ -22,13 +21,15 @@ export const dynamic = 'force-dynamic';
 export default async function ProfilePage() {
   const viewer = await requireAppViewer('/app/profile');
   const { active } = viewer;
-  const sql = defaultServices.sql();
-  const actor = toActor(viewer.user);
-  const [profile, sources] = await Promise.all([
-    getProfile(sql, actor, active.workspaceId),
-    listPortfolio(sql, actor, active.workspaceId),
-  ]);
-  const capabilities = identityCapabilities(defaultServices.env());
+  const {
+    profile,
+    portfolio: sources,
+    capabilities,
+  } = await backendData<{
+    profile: ProfileView;
+    portfolio: PortfolioSourceView[];
+    capabilities: IdentityCapabilities;
+  }>(`/api/workspaces/${active.workspaceId}/profile`);
 
   return (
     <div className="flex flex-col gap-6">

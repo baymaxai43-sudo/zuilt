@@ -10,21 +10,18 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  // Workspace packages ship TypeScript source; Next compiles them.
+  // Workspace packages ship TypeScript source; Next compiles them. The web app only
+  // imports their types and pure modules (lint-enforced); data comes from the backend API.
   transpilePackages: [
     '@zuilt/agent',
     '@zuilt/campaigns',
     '@zuilt/config',
     '@zuilt/errors',
     '@zuilt/logger',
-    '@zuilt/db',
-    '@zuilt/ai',
     '@zuilt/workspaces',
     '@zuilt/identity',
     '@zuilt/opportunities',
   ],
-  // Native-ish Node driver: keep it out of the server bundle.
-  serverExternalPackages: ['postgres', 'unpdf'],
   typedRoutes: true,
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];

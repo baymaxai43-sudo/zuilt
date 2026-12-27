@@ -1,12 +1,10 @@
 import type { Metadata, Route } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { assessConversation, getConversationDetail } from '@zuilt/agent';
 import { AppError } from '@zuilt/errors';
-import { uuidParam } from '@zuilt/workspaces';
+import { uuidParam } from '@zuilt/workspaces/schemas';
 import { AgentChat, type AgentDetail } from '@/components/agent';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Conversation' };
@@ -20,16 +18,17 @@ export default async function ConversationPage({ params }: Props) {
   if (!parsed.success) notFound();
   const viewer = await requireAppViewer(`/app/agent/${parsed.data}`);
   const { active } = viewer;
-  const sql = defaultServices.sql();
-  const actor = toActor(viewer.user);
   let initial: AgentDetail;
   try {
-    const detail = await getConversationDetail(sql, actor, active.workspaceId, parsed.data);
-    const { assessment } = await assessConversation(sql, actor, detail.conversation);
+    const detail = await backendData<AgentDetail>(
+      `/api/workspaces/${active.workspaceId}/agent/conversations/${parsed.data}`,
+    );
     initial = {
       ...detail,
-      assessment: { requirements: assessment.requirements, blocked: assessment.blocked },
-      aiConfigured: defaultServices.identity().ai.isConfigured(),
+      assessment: {
+        requirements: detail.assessment.requirements,
+        blocked: detail.assessment.blocked,
+      },
     };
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();

@@ -1,11 +1,10 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { listMyInvitations } from '@zuilt/workspaces';
+import type { PendingInvitation } from '@zuilt/workspaces';
 import { SignOutButton } from '@/components/auth-forms';
 import { Alert, Brand, Card, PageShell } from '@/components/ui';
 import { AcceptInvitationButton, CreateWorkspaceForm } from '@/components/workspace-forms';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { nextStepFor, requireSignedIn } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Set up your workspace' };
@@ -17,7 +16,9 @@ const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
 export default async function WorkspaceStep() {
   const viewer = await requireSignedIn('/onboarding/workspace');
   if (!viewer.account.needsWorkspace) redirect(nextStepFor(viewer));
-  const invitations = await listMyInvitations(defaultServices.sql(), toActor(viewer.user));
+  const { invitations } = await backendData<{ invitations: PendingInvitation[] }>(
+    '/api/me/invitations',
+  );
 
   return (
     <PageShell>

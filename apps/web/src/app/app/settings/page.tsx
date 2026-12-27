@@ -1,13 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import type { Membership, WorkspaceMember } from '@zuilt/workspaces';
 import {
   assignableRoles,
-  getWorkspaceDetails,
   leaveRefusal,
-  listMembers,
   permissionsFor,
   removalRefusal,
-} from '@zuilt/workspaces';
+} from '@zuilt/workspaces/permissions';
 import {
   DeleteWorkspaceForm,
   LeaveWorkspaceButton,
@@ -16,8 +15,7 @@ import {
   TransferOwnershipForm,
 } from '@/components/settings-forms';
 import { Alert, Card } from '@/components/ui';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Workspace settings' };
@@ -34,12 +32,12 @@ const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
 export default async function WorkspaceSettingsPage() {
   const viewer = await requireAppViewer('/app/settings');
   const { active } = viewer;
-  const sql = defaultServices.sql();
-  const actor = toActor(viewer.user);
-  const [details, members] = await Promise.all([
-    getWorkspaceDetails(sql, actor, active.workspaceId),
-    listMembers(sql, actor, active.workspaceId),
+  const ws = `/api/workspaces/${active.workspaceId}`;
+  const [{ workspace, details: dates }, { members }] = await Promise.all([
+    backendData<{ workspace: Membership; details: { createdAt: string; updatedAt: string } }>(ws),
+    backendData<{ members: WorkspaceMember[] }>(`${ws}/members`),
   ]);
+  const details = { name: workspace.name, slug: workspace.slug, createdAt: dates.createdAt };
   const can = permissionsFor(active.role);
   const ownerCount = members.filter((m) => m.role === 'owner').length;
   const label = (m: { displayName: string | null; email: string | null }) =>

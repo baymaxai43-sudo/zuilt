@@ -1,10 +1,14 @@
 /**
- * ZUILT background worker entry point.
+ * ZUILT backend service entry point (the one Rumpty service): the HTTP API and the
+ * background job worker in one process.
  *
- *   pnpm --filter @zuilt/worker dev          # watch mode
+ *   pnpm --filter @zuilt/worker dev          # watch mode (API on PORT, default 4000)
  *   node apps/worker/dist/main.js --once     # boot, validate, poll once, exit (smoke test)
  *
- * Validates env (fails fast) and checks the database. With a database it runs the
+ * Validates env (fails fast) and checks the database. It serves the API (@zuilt/api:
+ * every /api/* route, /health with database and configuration status, CORS for
+ * CORS_ALLOWED_ORIGINS, bearer-token auth verified with Supabase) on PORT. With a
+ * database it also runs the
  * poll loop on the durable Postgres queue (PostgresJobSource) with the M7 specialist
  * handler and the M8 discovery handler; without one it idles on UnconfiguredJobSource
  * and says so. Search (Serper) and listing pages (Firecrawl) report "not configured"
@@ -29,7 +33,7 @@ import {
 import { UnconfiguredJobSource, type JobHandler, type JobSource } from './jobs';
 import { PostgresJobSource } from './postgres-source';
 import { Worker } from './worker';
-import { parsePort, startHealthServer } from './health-server';
+import { createDefaultApiApp, startApiServer } from '@zuilt/api';
 
 async function main(): Promise<number> {
   const envLevel = process.env.LOG_LEVEL;
@@ -108,16 +112,23 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  const api = startApiServer({ port: env.PORT, handler: createDefaultApiApp(), logger });
+  api.once('listening', () => logger.info('api listening', { port: env.PORT }));
+  api.once('error', (err) => {
+    logger.fatal('api server failed to start', { err });
+    process.exit(1);
+  });
+
   const shutdown = async (signal: string) => {
     logger.info('shutdown requested', { signal });
-    health?.close();
+    // Stop taking new HTTP requests; in-flight ones finish while the worker drains.
+    const apiClosed = new Promise((resolve) => api.close(() => resolve(undefined)));
     const drained = await worker.stop();
+    await Promise.race([apiClosed, new Promise((r) => setTimeout(r, 5_000))]);
     await closeSql();
-    logger.info('worker stopped', { drained });
+    logger.info('service stopped', { drained });
     process.exit(drained ? 0 : 1);
   };
-  const health = startHealthServer(parsePort(process.env.PORT));
-  if (health) logger.info('health endpoint listening', { port: process.env.PORT });
 
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.once('SIGTERM', () => void shutdown('SIGTERM'));

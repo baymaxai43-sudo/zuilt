@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { Brand, Card, PageShell } from '@/components/ui';
 import { OnboardingCvUpload } from '@/components/onboarding-cv';
 import { SkipCvButton } from '@/components/workspace-forms';
-import { defaultServices, identityCapabilities } from '@/lib/server/services';
+import { backendData, type IdentityCapabilities } from '@/lib/server/backend';
 import { nextStepFor, requireSignedIn } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Your CV' };
@@ -18,7 +18,9 @@ export default async function CvStep() {
   if (viewer.account.needsWorkspace || !viewer.account.needsOnboarding || !viewer.active) {
     redirect(nextStepFor(viewer));
   }
-  const capabilities = identityCapabilities(defaultServices.env());
+  const { capabilities } = await backendData<{ capabilities: IdentityCapabilities }>(
+    `/api/workspaces/${viewer.active.workspaceId}/cvs`,
+  );
 
   return (
     <PageShell>

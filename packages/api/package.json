@@ -1,0 +1,33 @@
+{
+  "name": "@zuilt/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ZUILT backend HTTP API (served on Rumpty by apps/worker). Framework-free: Web Request/Response handlers plus a node:http adapter.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "@zuilt/agent": "workspace:*",
+    "@zuilt/ai": "workspace:*",
+    "@zuilt/campaigns": "workspace:*",
+    "@zuilt/config": "workspace:*",
+    "@zuilt/db": "workspace:*",
+    "@zuilt/errors": "workspace:*",
+    "@zuilt/identity": "workspace:*",
+    "@zuilt/logger": "workspace:*",
+    "@zuilt/opportunities": "workspace:*",
+    "@zuilt/workspaces": "workspace:*",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

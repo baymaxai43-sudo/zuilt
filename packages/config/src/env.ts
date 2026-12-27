@@ -30,6 +30,32 @@ const httpUrl = (name: string) =>
     }
   }, `${name} must be an http(s) URL`);
 
+/** An exact browser origin: scheme + host (+ port), no path, no trailing slash. */
+export function isExactOrigin(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.origin === value;
+  } catch {
+    return false;
+  }
+}
+
+/** Split a comma-separated origin list (empty entries ignored). */
+export function parseOriginList(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0);
+}
+
+const originList = z
+  .string()
+  .refine(
+    (v) => parseOriginList(v).length > 0 && parseOriginList(v).every(isExactOrigin),
+    'CORS_ALLOWED_ORIGINS must be a comma-separated list of exact origins, e.g. https://app.example.com (no path, no trailing slash)',
+  );
+
 const postgresUrl = z.string().refine((v) => {
   try {
     const u = new URL(v);
@@ -97,6 +123,12 @@ export const serverEnvSchema = z
     SERPER_API_KEY: z.string().min(10, 'SERPER_API_KEY looks too short').optional(),
     SERPER_API_URL: httpUrl('SERPER_API_URL').default('https://google.serper.dev'),
 
+    // Backend API (Rumpty). Browser origins allowed to call it; required in production.
+    // Outside production it defaults to http://localhost:3000 (the web dev server).
+    CORS_ALLOWED_ORIGINS: originList.optional(),
+    // Port the backend API listens on (Rumpty sets PORT). Default: 4000.
+    PORT: int('PORT', 1, 65_535).default(4_000),
+
     // Worker (durable queue arrives in M10; these only shape the skeleton loop now).
     WORKER_POLL_INTERVAL_MS: int('WORKER_POLL_INTERVAL_MS', 250, 600_000).default(5_000),
     WORKER_CONCURRENCY: int('WORKER_CONCURRENCY', 1, 64).default(2),
@@ -136,13 +168,82 @@ export const serverEnvSchema = z
           message: 'APP_URL must use https when APP_ENV=production',
         });
       }
+      if (!env.CORS_ALLOWED_ORIGINS) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ALLOWED_ORIGINS'],
+          message: 'CORS_ALLOWED_ORIGINS is required when APP_ENV=production',
+        });
+      } else if (parseOriginList(env.CORS_ALLOWED_ORIGINS).some((o) => !o.startsWith('https://'))) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ALLOWED_ORIGINS'],
+          message: 'CORS_ALLOWED_ORIGINS must list https origins when APP_ENV=production',
+        });
+      }
     }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
+/** Origins the backend API accepts browser requests from. */
+export const DEFAULT_DEV_CORS_ORIGINS = ['http://localhost:3000'] as const;
+
+export function corsAllowedOrigins(env: ServerEnv): string[] {
+  const listed = parseOriginList(env.CORS_ALLOWED_ORIGINS);
+  if (listed.length > 0) return listed;
+  return env.APP_ENV === 'production' ? [] : [...DEFAULT_DEV_CORS_ORIGINS];
+}
+
+/**
+ * Environment of the web app (Next.js on Vercel). The web app holds no database
+ * connection and no provider keys: every data call goes to the backend API at
+ * NEXT_PUBLIC_API_URL with the user's Supabase access token.
+ */
+export const webEnvSchema = z
+  .object({
+    APP_ENV: z
+      .enum(APP_ENVS, { error: `APP_ENV must be one of: ${APP_ENVS.join(', ')}` })
+      .default('development'),
+    APP_URL: httpUrl('APP_URL').default('http://localhost:3000'),
+    LOG_LEVEL: z
+      .enum(LOG_LEVELS, { error: `LOG_LEVEL must be one of: ${LOG_LEVELS.join(', ')}` })
+      .default('info'),
+    // Base URL of the backend API on Rumpty (no trailing path). Default: http://localhost:4000
+    NEXT_PUBLIC_API_URL: httpUrl('NEXT_PUBLIC_API_URL').default('http://localhost:4000'),
+    NEXT_PUBLIC_SUPABASE_URL: httpUrl('NEXT_PUBLIC_SUPABASE_URL').optional(),
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: z
+      .string()
+      .min(20, 'NEXT_PUBLIC_SUPABASE_ANON_KEY looks too short')
+      .optional(),
+  })
+  .superRefine((env, ctx) => {
+    if (env.APP_ENV !== 'production') return;
+    for (const key of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY'] as const) {
+      if (!env[key]) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: `${key} is required when APP_ENV=production`,
+        });
+      }
+    }
+    for (const key of ['APP_URL', 'NEXT_PUBLIC_API_URL'] as const) {
+      if (!env[key].startsWith('https://')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: `${key} must use https when APP_ENV=production`,
+        });
+      }
+    }
+  });
+
+export type WebEnv = z.infer<typeof webEnvSchema>;
+
 /** Variables that are safe to expose to the browser bundle. */
 export const publicEnvSchema = z.object({
+  NEXT_PUBLIC_API_URL: httpUrl('NEXT_PUBLIC_API_URL').optional(),
   NEXT_PUBLIC_SUPABASE_URL: httpUrl('NEXT_PUBLIC_SUPABASE_URL').optional(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z
     .string()
@@ -154,7 +255,11 @@ export type PublicEnv = z.infer<typeof publicEnvSchema>;
 /** NEXT_PUBLIC_* names that would leak a secret into the browser bundle. */
 const FORBIDDEN_PUBLIC =
   /^NEXT_PUBLIC_.*(SERVICE_ROLE|SECRET|PRIVATE|PASSWORD|GEMINI|FIRECRAWL|SERPER|API_KEY|DATABASE)/i;
-const ALLOWED_PUBLIC = new Set(['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']);
+const ALLOWED_PUBLIC = new Set([
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'NEXT_PUBLIC_API_URL',
+]);
 
 export interface EnvIssue {
   variable: string;
@@ -217,6 +322,24 @@ export function loadServerEnv(source: EnvSource = process.env): ServerEnv {
   return result.data as ServerEnv;
 }
 
+/** Parse and validate the web app's env. Pure: pass a source for tests. Throws EnvValidationError. */
+export function loadWebEnv(source: EnvSource = process.env): WebEnv {
+  const normalised = normalise(source);
+  const issues = leakedPublicSecrets(normalised);
+  const result = webEnvSchema.safeParse(normalised);
+  if (!result.success) issues.push(...toIssues(result.error));
+  if (issues.length > 0) throw new EnvValidationError(issues);
+  return result.data as WebEnv;
+}
+
+let cachedWeb: WebEnv | undefined;
+
+/** Memoised web env for the running Next.js process. Validates on first call. */
+export function getWebEnv(): WebEnv {
+  cachedWeb ??= loadWebEnv(process.env);
+  return cachedWeb;
+}
+
 /** Parse only browser-safe variables. */
 export function loadPublicEnv(source: EnvSource = process.env): PublicEnv {
   const result = publicEnvSchema.safeParse(normalise(source));
@@ -235,6 +358,7 @@ export function getServerEnv(): ServerEnv {
 /** Test helper: forget the memoised env. */
 export function resetServerEnvCache(): void {
   cached = undefined;
+  cachedWeb = undefined;
 }
 
 export function isDatabaseConfigured(env: ServerEnv): env is ServerEnv & { DATABASE_URL: string } {
@@ -250,5 +374,6 @@ export function configurationStatus(env: ServerEnv) {
     ai: env.AI_PROVIDER === 'gemini' ? Boolean(env.GEMINI_API_KEY) : false,
     portfolioFetch: Boolean(env.FIRECRAWL_API_KEY),
     opportunitySearch: Boolean(env.SERPER_API_KEY),
+    corsOrigins: Boolean(env.CORS_ALLOWED_ORIGINS),
   };
 }

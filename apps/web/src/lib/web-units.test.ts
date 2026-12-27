@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { loadServerEnv } from '@zuilt/config';
+import { loadWebEnv } from '@zuilt/config';
 import { ConfigError } from '@zuilt/errors';
 import { createLogger } from '@zuilt/logger';
-import type { Membership } from '@zuilt/workspaces';
 import { assertSameOrigin, createApiRoute, readJson } from '@/lib/api/handler';
 import { isProtectedPath, loginPath, safeNextPath } from '@/lib/auth/redirects';
 import { CookieJar } from '@/lib/http/cookies';
 import { createAuthLinkHandlers } from '@/lib/server/auth-links';
-import { createRoutes } from '@/lib/server/routes';
+import { createAuthRoutes } from '@/lib/server/auth-routes';
 import type { WebServices } from '@/lib/server/services';
-import { resolveActiveWorkspace } from '@/lib/server/session';
+import { ACTIVE_WORKSPACE_COOKIE } from '@/lib/server/session';
 import { FakeAuth } from '@/test/fake-auth';
 import { TestBrowser } from '@/test/browser';
 
@@ -118,50 +117,70 @@ describe('request guards', () => {
   });
 });
 
-describe('resolveActiveWorkspace', () => {
-  const m = (id: string): Membership => ({
-    workspaceId: id,
-    name: id,
-    slug: id,
-    role: 'member',
-    joinedAt: '',
+describe("the web app's own routes (no database)", () => {
+  const env = loadWebEnv({ LOG_LEVEL: 'silent' });
+  const services = (auth: WebServices['auth']): WebServices => ({
+    logger: silent,
+    env: () => env,
+    auth,
   });
-  it('honours the preference only for a current membership', () => {
-    expect(resolveActiveWorkspace([m('a'), m('b')], 'b')?.workspaceId).toBe('b');
-    expect(resolveActiveWorkspace([m('a'), m('b')], 'zzz')?.workspaceId).toBe('a');
-    expect(resolveActiveWorkspace([], 'a')).toBeNull();
-  });
-});
 
-describe('routes without a database', () => {
-  const env = loadServerEnv({ LOG_LEVEL: 'silent' });
-  const noDb = (): never => {
-    throw new Error('database must not be touched');
-  };
-
-  it('returns 401 for signed-out requests before any database access', async () => {
-    const auth = new FakeAuth(noDb);
-    const routes = createRoutes({
-      logger: silent,
-      env: () => env,
-      sql: noDb,
-      auth: auth.gateway,
-      identity: noDb,
+  it('signs up, logs in and out with session cookies, refusing open redirects', async () => {
+    const auth = new FakeAuth();
+    const routes = createAuthRoutes(services(auth.gateway));
+    const reg = await new TestBrowser().call(routes.register, {
+      body: { email: 'cycle@example.test', password: 'correct horse battery', next: '/invite/x' },
     });
-    const res = await new TestBrowser().call(routes.me);
-    expect(res.status).toBe(401);
-  });
+    expect(reg.status).toBe(201);
+    expect(reg.body.data).toEqual({ status: 'signed_in', next: '/invite/x' });
 
-  it('returns a generic CONFIG_ERROR when Supabase or the database is not configured', async () => {
-    const routes = createRoutes({
-      logger: silent,
-      env: () => env,
-      sql: noDb,
-      identity: noDb,
-      auth: () => {
-        throw new ConfigError('Supabase Auth is not configured: set NEXT_PUBLIC_SUPABASE_URL');
+    const b = new TestBrowser();
+    const bad = await b.call(routes.login, {
+      body: { email: 'cycle@example.test', password: 'wrong-password' },
+    });
+    expect(bad.status).toBe(401);
+    const ok = await b.call(routes.login, {
+      body: {
+        email: 'cycle@example.test',
+        password: 'correct horse battery',
+        next: 'https://evil.example/x',
       },
     });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.next).toBe('/app'); // open redirect refused
+    expect(b.cookies.has('fake_auth_session')).toBe(true);
+    b.cookies.set(ACTIVE_WORKSPACE_COOKIE, crypto.randomUUID());
+    expect((await b.call(routes.logout, { body: {} })).status).toBe(200);
+    expect(b.cookies.has('fake_auth_session')).toBe(false);
+    expect(b.cookies.has(ACTIVE_WORKSPACE_COOKIE)).toBe(false);
+  });
+
+  it('asks for email confirmation when the project requires it', async () => {
+    const auth = new FakeAuth();
+    auth.requireEmailConfirmation = true;
+    const routes = createAuthRoutes(services(auth.gateway));
+    const b = new TestBrowser();
+    const reg = await b.call(routes.register, {
+      body: { email: 'guest@example.test', password: 'correct horse battery' },
+    });
+    expect(reg.body.data.status).toBe('confirmation_required');
+    const early = await b.call(routes.login, {
+      body: { email: 'guest@example.test', password: 'correct horse battery' },
+    });
+    expect(early.status).toBe(403);
+    auth.confirm('guest@example.test');
+    const late = await b.call(routes.login, {
+      body: { email: 'guest@example.test', password: 'correct horse battery' },
+    });
+    expect(late.status).toBe(200);
+  });
+
+  it('returns a generic CONFIG_ERROR when Supabase is not configured', async () => {
+    const routes = createAuthRoutes(
+      services(() => {
+        throw new ConfigError('Supabase Auth is not configured: set NEXT_PUBLIC_SUPABASE_URL');
+      }),
+    );
     const res = await new TestBrowser().call(routes.login, {
       body: { email: 'a@b.co', password: 'x' },
     });
@@ -173,13 +192,7 @@ describe('routes without a database', () => {
   });
 
   it('rejects weak registration input with field errors', async () => {
-    const routes = createRoutes({
-      logger: silent,
-      env: () => env,
-      sql: noDb,
-      identity: noDb,
-      auth: new FakeAuth(noDb).gateway,
-    });
+    const routes = createAuthRoutes(services(new FakeAuth().gateway));
     const res = await new TestBrowser().call(routes.register, {
       body: { email: 'not-an-email', password: 'short' },
     });
@@ -188,22 +201,34 @@ describe('routes without a database', () => {
     expect(paths).toEqual(['email', 'password']);
     expect(JSON.stringify(res.body)).not.toContain('short');
   });
+
+  it('stores and clears the active-workspace preference the API reported', async () => {
+    const routes = createAuthRoutes(services(new FakeAuth().gateway));
+    const b = new TestBrowser();
+    const id = crypto.randomUUID();
+    const set = await b.call(routes.setActiveWorkspace, { body: { workspaceId: id } });
+    expect(set.status).toBe(200);
+    expect(b.cookies.get(ACTIVE_WORKSPACE_COOKIE)).toBe(id);
+    expect(set.response.headers.getSetCookie()[0]).toMatch(/HttpOnly/i);
+    expect(
+      (await b.call(routes.setActiveWorkspace, { body: { workspaceId: 'not-a-uuid' } })).status,
+    ).toBe(400);
+    const cross = await b.call(routes.setActiveWorkspace, {
+      body: { workspaceId: id },
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(cross.status).toBe(403);
+    await b.call(routes.setActiveWorkspace, { body: { workspaceId: null } });
+    expect(b.cookies.has(ACTIVE_WORKSPACE_COOKIE)).toBe(false);
+  });
 });
 
 describe('auth email links', () => {
   const services = (ok: boolean): WebServices => ({
     logger: silent,
-    env: () => loadServerEnv({}),
-    sql: () => {
-      throw new Error('unused');
-    },
-    identity: () => {
-      throw new Error('unused');
-    },
+    env: () => loadWebEnv({}),
     auth: (cookies) => ({
-      ...new FakeAuth(() => {
-        throw new Error('unused');
-      }).gateway(cookies),
+      ...new FakeAuth().gateway(cookies),
       exchangeCodeForSession: async () => {
         if (!ok) throw new Error('bad code');
         cookies.setAll([{ name: 'sb-x-auth-token', value: 'session', options: { path: '/' } }]);

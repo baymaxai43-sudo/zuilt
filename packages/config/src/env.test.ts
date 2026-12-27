@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError, isAppError } from '@zuilt/errors';
 import {
   configurationStatus,
+  corsAllowedOrigins,
   EnvValidationError,
   isDatabaseConfigured,
   loadPublicEnv,
   loadServerEnv,
+  loadWebEnv,
 } from './env';
 
 const FAKE_DB = 'postgres://zuilt:not-a-real-password@localhost:5432/zuilt';
@@ -101,6 +103,7 @@ describe('loadServerEnv', () => {
     );
     expect(error.issues.map((i) => i.variable).sort()).toEqual([
       'APP_URL',
+      'CORS_ALLOWED_ORIGINS',
       'DATABASE_URL',
       'NEXT_PUBLIC_SUPABASE_ANON_KEY',
       'NEXT_PUBLIC_SUPABASE_URL',
@@ -112,6 +115,7 @@ describe('loadServerEnv', () => {
         APP_URL: 'https://zuilt.example',
         DATABASE_URL: FAKE_DB,
         DATABASE_SSL: 'disable',
+        CORS_ALLOWED_ORIGINS: 'https://zuilt.example',
         ...PROD_SUPABASE,
       }),
     );
@@ -121,9 +125,11 @@ describe('loadServerEnv', () => {
       APP_ENV: 'production',
       APP_URL: 'https://zuilt.example',
       DATABASE_URL: FAKE_DB,
+      CORS_ALLOWED_ORIGINS: 'https://zuilt.example',
       ...PROD_SUPABASE,
     });
     expect(ok.APP_ENV).toBe('production');
+    expect(corsAllowedOrigins(ok)).toEqual(['https://zuilt.example']);
     // The service-role key is not required: no M2 code path uses it.
     expect(ok.SUPABASE_SERVICE_ROLE_KEY).toBeUndefined();
   });
@@ -153,6 +159,7 @@ describe('loadServerEnv', () => {
       ai: false,
       portfolioFetch: false,
       opportunitySearch: false,
+      corsOrigins: false,
     });
   });
 
@@ -170,5 +177,91 @@ describe('loadPublicEnv', () => {
       DATABASE_URL: FAKE_DB,
     });
     expect(Object.keys(env)).toEqual(['NEXT_PUBLIC_SUPABASE_URL']);
+  });
+});
+
+describe('CORS_ALLOWED_ORIGINS', () => {
+  it('defaults to the local web dev server outside production', () => {
+    expect(corsAllowedOrigins(loadServerEnv({}))).toEqual(['http://localhost:3000']);
+  });
+
+  it('parses a comma-separated list of exact origins', () => {
+    const env = loadServerEnv({
+      CORS_ALLOWED_ORIGINS: ' https://zuilt.example , https://preview.zuilt.example,',
+    });
+    expect(corsAllowedOrigins(env)).toEqual([
+      'https://zuilt.example',
+      'https://preview.zuilt.example',
+    ]);
+  });
+
+  it.each(['https://zuilt.example/', 'https://zuilt.example/app', '*', 'zuilt.example', ','])(
+    'rejects %s (exact origins only)',
+    (value) => {
+      const error = expectEnvError(() => loadServerEnv({ CORS_ALLOWED_ORIGINS: value }));
+      expect(error.issues.map((i) => i.variable)).toEqual(['CORS_ALLOWED_ORIGINS']);
+    },
+  );
+
+  it('requires https origins in production', () => {
+    const error = expectEnvError(() =>
+      loadServerEnv({
+        APP_ENV: 'production',
+        APP_URL: 'https://zuilt.example',
+        DATABASE_URL: FAKE_DB,
+        NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key-placeholder-for-tests',
+        CORS_ALLOWED_ORIGINS: 'http://zuilt.example',
+      }),
+    );
+    expect(error.issues.map((i) => i.variable)).toEqual(['CORS_ALLOWED_ORIGINS']);
+  });
+});
+
+describe('loadWebEnv', () => {
+  it('needs no database or provider keys and defaults the API URL for development', () => {
+    const env = loadWebEnv({});
+    expect(env.NEXT_PUBLIC_API_URL).toBe('http://localhost:4000');
+    expect(env).not.toHaveProperty('DATABASE_URL');
+    expect(env).not.toHaveProperty('GEMINI_API_KEY');
+  });
+
+  it('requires the https API URL, Supabase and an https APP_URL in production', () => {
+    const error = expectEnvError(() =>
+      loadWebEnv({
+        APP_ENV: 'production',
+        APP_URL: 'http://zuilt.example',
+        NEXT_PUBLIC_API_URL: 'http://api.zuilt.example',
+      }),
+    );
+    expect(error.issues.map((i) => i.variable).sort()).toEqual([
+      'APP_URL',
+      'NEXT_PUBLIC_API_URL',
+      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+      'NEXT_PUBLIC_SUPABASE_URL',
+    ]);
+    const missingApi = expectEnvError(() =>
+      loadWebEnv({
+        APP_ENV: 'production',
+        APP_URL: 'https://zuilt.example',
+        NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key-placeholder-for-tests',
+      }),
+    );
+    // The development default (http://localhost:4000) is not accepted in production.
+    expect(missingApi.issues.map((i) => i.variable)).toEqual(['NEXT_PUBLIC_API_URL']);
+    const ok = loadWebEnv({
+      APP_ENV: 'production',
+      APP_URL: 'https://zuilt.example',
+      NEXT_PUBLIC_API_URL: 'https://api.zuilt.example',
+      NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key-placeholder-for-tests',
+    });
+    expect(ok.NEXT_PUBLIC_API_URL).toBe('https://api.zuilt.example');
+  });
+
+  it('still rejects secrets exposed through NEXT_PUBLIC_ variables', () => {
+    const error = expectEnvError(() => loadWebEnv({ NEXT_PUBLIC_DATABASE_URL: FAKE_DB }));
+    expect(error.issues.map((i) => i.variable)).toEqual(['NEXT_PUBLIC_DATABASE_URL']);
   });
 });

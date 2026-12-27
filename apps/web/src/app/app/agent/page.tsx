@@ -1,12 +1,11 @@
 import type { Metadata, Route } from 'next';
 import Link from 'next/link';
-import { listConversations } from '@zuilt/agent';
+import type { ConversationView } from '@zuilt/agent';
 import { AI_NOT_CONFIGURED_COPY } from '@zuilt/agent/model';
-import { listCampaigns } from '@zuilt/campaigns';
+import type { CampaignView } from '@zuilt/campaigns';
 import { NewConversationForm } from '@/components/agent';
 import { Alert, Card } from '@/components/ui';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Agent' };
@@ -19,13 +18,13 @@ export default async function AgentPage({ searchParams }: Props) {
   const viewer = await requireAppViewer('/app/agent');
   const { active } = viewer;
   const { campaign } = await searchParams;
-  const sql = defaultServices.sql();
-  const actor = toActor(viewer.user);
-  const [conversations, campaigns] = await Promise.all([
-    listConversations(sql, actor, active.workspaceId),
-    listCampaigns(sql, actor, active.workspaceId, 'current'),
+  const ws = `/api/workspaces/${active.workspaceId}`;
+  const [{ conversations, aiConfigured }, { campaigns }] = await Promise.all([
+    backendData<{ conversations: ConversationView[]; aiConfigured: boolean }>(
+      `${ws}/agent/conversations`,
+    ),
+    backendData<{ campaigns: CampaignView[] }>(`${ws}/campaigns?filter=current`),
   ]);
-  const aiConfigured = defaultServices.identity().ai.isConfigured();
 
   return (
     <div className="flex flex-col gap-6">
