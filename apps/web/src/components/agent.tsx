@@ -3,7 +3,7 @@
 import type { Route } from 'next';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AI_NOT_CONFIGURED_COPY, MESSAGE_MAX_CHARS } from '@zuilt/agent/model';
 import type {
   AgentExecutionView,
@@ -18,12 +18,17 @@ import type {
 import { api } from '@/lib/client/api';
 import { firstError } from './profile-editor';
 import { EXECUTION_STATUS_COPY, ExecutionSteps, isOpen } from './activity';
-import { Alert, Button, Icon, Spinner } from './ui';
+import { ChatMarkdown } from './chat-markdown';
+import { Alert, Badge, Button, ButtonLink, Icon, LogoMark, cx } from './ui';
+import { Dialog } from './ui-client';
 
 /**
- * The central assistant (spec §4.4): one conversation per scope, the questions it asks,
- * what it saved and the suggestions waiting for confirmation. Every write goes through
- * the API, which re-checks access and saves answers only at the conversation's scope.
+ * The central assistant (spec §4.4) as a single, full-height chat: a centred message
+ * column, a sticky composer, the questions it asks, what it saved and the suggestions
+ * waiting for confirmation. There is no conversation list on the agent page; a thread
+ * opened by link (/app/agent/[id]) still loads, and "New chat" starts a fresh one.
+ * Every write goes through the API, which re-checks access and saves answers only at
+ * the conversation's scope.
  */
 
 export type AgentDetail = ConversationDetail & {
@@ -34,55 +39,501 @@ export type AgentDetail = ConversationDetail & {
 const inputClass =
   'w-full rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15';
 
-export function NewConversationForm({
+/** Starter prompts on the empty chat. Clicking one sends it as the first message. */
+export const SUGGESTED_PROMPTS: { title: string; prompt: string }[] = [
+  {
+    title: 'Plan my job search',
+    prompt: 'Help me plan my job search. What do you need to know about me first?',
+  },
+  {
+    title: 'Strengthen my profile',
+    prompt: 'Look at my profile and CV library. What is missing or could be stronger?',
+  },
+  {
+    title: 'Find roles that fit',
+    prompt: 'What kinds of roles fit my experience, and what should I be searching for?',
+  },
+  {
+    title: 'Start a campaign',
+    prompt: 'I want to start a new job campaign. Walk me through what you need from me.',
+  },
+];
+
+export const CAMPAIGN_PROMPTS: { title: string; prompt: string }[] = [
+  {
+    title: 'What is still missing?',
+    prompt: 'What does this campaign still need before applications can be prepared?',
+  },
+  {
+    title: 'Sharpen the target',
+    prompt: 'Help me sharpen the roles and companies this campaign is aiming for.',
+  },
+  {
+    title: 'Find opportunities',
+    prompt: 'Find opportunities that match this campaign.',
+  },
+  {
+    title: 'Check my CV fit',
+    prompt: 'Which of my CVs fits this campaign best, and what should change?',
+  },
+];
+
+/** Enter sends; Shift+Enter (or Enter while an IME is composing) inserts a new line. */
+export function composerKeyAction(e: {
+  key: string;
+  shiftKey: boolean;
+  isComposing?: boolean;
+}): 'send' | 'newline' | null {
+  if (e.key !== 'Enter') return null;
+  if (e.isComposing || e.shiftKey) return 'newline';
+  return 'send';
+}
+
+// ---- Layout ---------------------------------------------------------------------
+
+/** Full-height chat frame inside the app shell (cancels the shell's page padding). */
+export function ChatFrame({ header, children }: { header: ReactNode; children: ReactNode }) {
+  return (
+    <div
+      data-agent-chat
+      className="-mx-4 -my-6 flex h-[calc(100dvh-3.8rem)] min-h-[28rem] flex-col bg-white sm:-mx-6 sm:-my-8 lg:-mx-10 lg:-my-10 lg:h-dvh lg:border-x lg:border-line"
+    >
+      <header className="z-10 flex shrink-0 items-center gap-3 border-b border-line bg-white/90 px-4 py-3 backdrop-blur-xl sm:px-6">
+        {header}
+      </header>
+      <div className="relative flex min-h-0 flex-1 flex-col">{children}</div>
+    </div>
+  );
+}
+
+function ChatTitle({ title, subtitle }: { title: string; subtitle: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <span className="hidden sm:block">
+        <LogoMark className="h-9 w-9" />
+      </span>
+      <div className="min-w-0">
+        <h1 className="truncate text-[15px] font-semibold tracking-tight text-ink" title={title}>
+          {title}
+        </h1>
+        <p className="truncate text-xs text-muted">{subtitle}</p>
+      </div>
+    </div>
+  );
+}
+
+/** Loading state for the agent routes: the chat frame with placeholder messages. */
+export function ChatSkeleton() {
+  return (
+    <ChatFrame header={<ChatTitle title="Agent" subtitle="Loading your conversation…" />}>
+      <div role="status" aria-label="Loading conversation" className="flex-1 overflow-hidden">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
+          <div className="skeleton ml-auto h-10 w-2/5 animate-shimmer rounded-3xl" />
+          <div className="flex gap-3">
+            <div className="skeleton h-8 w-8 shrink-0 animate-shimmer rounded-[0.6rem]" />
+            <div className="flex flex-1 flex-col gap-2">
+              <div className="skeleton h-4 w-11/12 animate-shimmer rounded" />
+              <div className="skeleton h-4 w-4/5 animate-shimmer rounded" />
+              <div className="skeleton h-4 w-3/5 animate-shimmer rounded" />
+            </div>
+          </div>
+          <div className="skeleton ml-auto h-10 w-1/3 animate-shimmer rounded-3xl" />
+        </div>
+      </div>
+    </ChatFrame>
+  );
+}
+
+// ---- Scroll -----------------------------------------------------------------------
+
+/** Keeps the message column pinned to the newest message unless the reader scrolled up. */
+function useAutoScroll(trigger: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const onScroll = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    stick.current = near;
+    setAtBottom(near);
+  }, []);
+  const scrollToBottom = useCallback((smooth = true) => {
+    const el = ref.current;
+    if (!el) return;
+    stick.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
+  useEffect(() => {
+    scrollToBottom(false);
+  }, [scrollToBottom]);
+  useEffect(() => {
+    if (stick.current) scrollToBottom(true);
+  }, [trigger, scrollToBottom]);
+  return { ref, onScroll, atBottom, scrollToBottom };
+}
+
+// ---- Pieces -----------------------------------------------------------------------
+
+function AssistantAvatar() {
+  return <LogoMark className="mt-0.5 h-8 w-8 rounded-[0.6rem] shadow-none" />;
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex items-start gap-3" role="status" aria-live="polite">
+      <AssistantAvatar />
+      <div className="flex h-10 items-center gap-1.5 rounded-2xl rounded-tl-md bg-surface px-4">
+        <span className="sr-only">ZUILT is thinking…</span>
+        {[0, 160, 320].map((delay) => (
+          <span
+            key={delay}
+            aria-hidden
+            className="h-2 w-2 animate-bounce rounded-full bg-brand-400"
+            style={{ animationDelay: `${delay}ms` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UserBubble({ children, caption }: { children: ReactNode; caption?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <p className="sr-only">You said:</p>
+      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg bg-brand px-4 py-2.5 text-[15px] leading-relaxed text-white shadow-[0_1px_2px_rgb(15_23_42/0.12)] sm:max-w-[75%] sm:text-sm sm:leading-relaxed">
+        {children}
+      </div>
+      {caption ? <p className="px-2 text-[11px] text-subtle">{caption}</p> : null}
+    </div>
+  );
+}
+
+function ChatWelcome({
+  onPick,
+  prompts,
+  disabled,
+  heading = 'h2',
+  children,
+}: {
+  onPick: (prompt: string) => void;
+  prompts: { title: string; prompt: string }[];
+  disabled?: boolean;
+  heading?: 'h1' | 'h2';
+  children?: ReactNode;
+}) {
+  const Heading = heading;
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-2 py-10 text-center">
+      <LogoMark className="h-14 w-14 rounded-2xl" />
+      <Heading className="mt-5 text-2xl font-semibold tracking-tight text-ink sm:text-[1.75rem]">
+        How can ZUILT help today?
+      </Heading>
+      <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
+        Tell ZUILT what you want to achieve. It checks what it already knows and asks only for what
+        is missing.
+      </p>
+      {children}
+      <ul
+        aria-label="Suggested prompts"
+        className="mt-8 grid w-full max-w-2xl gap-2.5 sm:grid-cols-2"
+      >
+        {prompts.map((p) => (
+          <li key={p.title}>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onPick(p.prompt)}
+              className="group flex h-full w-full flex-col items-start gap-0.5 rounded-2xl border border-line bg-white px-4 py-3 text-left shadow-card transition hover:-translate-y-px hover:border-brand-200 hover:shadow-raised disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold text-ink">
+                {p.title}
+                <Icon
+                  name="arrow-right"
+                  className="h-4 w-4 shrink-0 text-subtle transition group-hover:translate-x-0.5 group-hover:text-brand"
+                />
+              </span>
+              <span className="text-xs leading-relaxed text-muted">{p.prompt}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Sticky composer: auto-growing textarea, Enter to send, Shift+Enter for a new line. */
+export function Composer({
+  value,
+  onChange,
+  onSend,
+  onStop,
+  sending,
+  disabled,
+  placeholder = 'Message ZUILT…',
+  above,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  onStop?: () => void;
+  sending: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+  above?: ReactNode;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [value]);
+  const canSend = !sending && !disabled && value.trim().length > 0;
+  const nearLimit = value.length > MESSAGE_MAX_CHARS * 0.9;
+  return (
+    <div className="shrink-0 bg-gradient-to-t from-white via-white to-white/0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+      <form
+        aria-label="Send a message"
+        className="mx-auto w-full max-w-3xl"
+        onSubmit={(e: FormEvent<HTMLFormElement>) => {
+          e.preventDefault();
+          if (canSend) onSend();
+        }}
+      >
+        {above}
+        <div className="flex items-end gap-2 rounded-[1.5rem] border border-line-strong bg-white p-2 pl-4 shadow-raised transition focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/15">
+          <label htmlFor="agent-message" className="sr-only">
+            Message ZUILT
+          </label>
+          <textarea
+            id="agent-message"
+            ref={ref}
+            rows={1}
+            value={value}
+            maxLength={MESSAGE_MAX_CHARS}
+            disabled={disabled}
+            placeholder={placeholder}
+            aria-describedby="agent-composer-hint"
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              const action = composerKeyAction({
+                key: e.key,
+                shiftKey: e.shiftKey,
+                isComposing: e.nativeEvent.isComposing,
+              });
+              if (action === 'send') {
+                e.preventDefault();
+                if (canSend) onSend();
+              }
+            }}
+            className="max-h-[220px] min-h-10 flex-1 resize-none border-0 bg-transparent py-2 text-[15px] leading-6 text-ink outline-none placeholder:text-subtle disabled:cursor-not-allowed sm:text-sm sm:leading-6"
+          />
+          {sending && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="Stop waiting for the reply"
+              title="Stop waiting"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-white transition hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+            >
+              <Icon name="stop" className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label="Send message"
+              title="Send (Enter)"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand text-white shadow-glow transition hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+            >
+              <Icon name="arrow-up" className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+        <p
+          id="agent-composer-hint"
+          className="mt-2 flex items-center justify-between gap-3 px-3 text-[11px] text-subtle"
+        >
+          <span className="hidden sm:inline">Enter to send · Shift + Enter for a new line</span>
+          <span className="sm:text-right">
+            {nearLimit
+              ? `${value.length.toLocaleString('en-US')} / ${MESSAGE_MAX_CHARS.toLocaleString('en-US')} characters`
+              : 'ZUILT does not send or submit anything on your behalf in this version.'}
+          </span>
+        </p>
+      </form>
+    </div>
+  );
+}
+
+function JumpToLatest({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label="Scroll to the latest message"
+      className="absolute bottom-3 left-1/2 z-10 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full border border-line bg-white text-ink shadow-raised transition hover:bg-surface"
+    >
+      <Icon name="arrow-down" className="h-4 w-4" />
+    </button>
+  );
+}
+
+// ---- New chat (/app/agent) ------------------------------------------------------
+
+/**
+ * The agent page: an empty chat. The first message creates the conversation at the
+ * chosen scope (profile, or one campaign), sends the message, then opens the thread.
+ */
+export function AgentHome({
   workspaceId,
   campaigns,
   defaultCampaignId,
+  aiConfigured,
 }: {
   workspaceId: string;
   campaigns: { id: string; name: string }[];
   defaultCampaignId?: string | null;
+  aiConfigured: boolean;
 }) {
   const router = useRouter();
+  const [scope, setScope] = useState(defaultCampaignId ?? '');
+  const [draft, setDraft] = useState('');
+  const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function start(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const scope = String(new FormData(event.currentTarget).get('scope') ?? '');
-    setBusy(true);
-    const res = await api<{ conversation: ConversationView }>(
-      `/api/workspaces/${workspaceId}/agent/conversations`,
-      { body: scope ? { campaignId: scope } : {} },
-    );
-    setBusy(false);
-    if (!res.ok) return setError(firstError(res));
-    router.push(`/app/agent/${res.data.conversation.id}` as Route);
+  // A conversation created by a first message that then failed is reused on retry.
+  const created = useRef<{ scope: string; id: string } | null>(null);
+  const seq = useRef(0);
+  const scroll = useAutoScroll(pending);
+  const ws = `/api/workspaces/${workspaceId}`;
+
+  async function send(text: string = draft) {
+    if (!text.trim() || pending) return;
+    const mine = ++seq.current;
+    setPending(text);
+    setDraft('');
+    setError(null);
+    let id = created.current?.scope === scope ? created.current.id : null;
+    if (!id) {
+      const res = await api<{ conversation: ConversationView }>(`${ws}/agent/conversations`, {
+        body: scope ? { campaignId: scope } : {},
+      });
+      if (mine !== seq.current) return;
+      if (!res.ok) {
+        setPending(null);
+        setDraft(text);
+        setError(firstError(res) ?? res.error.message);
+        return;
+      }
+      id = res.data.conversation.id;
+      created.current = { scope, id };
+    }
+    const res = await api<AgentDetail>(`${ws}/agent/conversations/${id}/messages`, {
+      body: { content: text },
+    });
+    if (mine !== seq.current) return;
+    if (!res.ok) {
+      setPending(null);
+      setDraft(text);
+      setError(firstError(res) ?? res.error.message);
+      return;
+    }
+    router.push(`/app/agent/${id}` as Route);
   }
+
+  function stop() {
+    seq.current++;
+    const id = created.current?.id;
+    setPending(null);
+    // The message may already be saved: open the thread so nothing is lost.
+    if (id) router.push(`/app/agent/${id}` as Route);
+  }
+
+  const campaignName = campaigns.find((c) => c.id === scope)?.name;
+
   return (
-    <form onSubmit={start} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-      <div className="flex flex-1 flex-col gap-1.5">
-        <label htmlFor="scope" className="text-sm font-medium">
-          What is this conversation about?
-        </label>
-        <select
-          id="scope"
-          name="scope"
-          defaultValue={defaultCampaignId ?? ''}
-          className={inputClass}
-        >
-          <option value="">My profile and workspace</option>
-          {campaigns.map((c) => (
-            <option key={c.id} value={c.id}>
-              Campaign: {c.name}
-            </option>
-          ))}
-        </select>
+    <ChatFrame
+      header={
+        <ChatTitle
+          title="New chat"
+          subtitle={
+            campaignName
+              ? `Campaign: ${campaignName} · only you can see this`
+              : 'Only you can see this'
+          }
+        />
+      }
+    >
+      <div ref={scroll.ref} onScroll={scroll.onScroll} className="flex-1 overflow-y-auto">
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 sm:px-6">
+          {pending === null ? (
+            <ChatWelcome
+              prompts={scope ? CAMPAIGN_PROMPTS : SUGGESTED_PROMPTS}
+              onPick={(p) => send(p)}
+            >
+              {!aiConfigured ? (
+                <div className="mt-5 w-full max-w-xl text-left">
+                  <Alert tone="info">{AI_NOT_CONFIGURED_COPY}</Alert>
+                </div>
+              ) : null}
+            </ChatWelcome>
+          ) : (
+            <div
+              role="log"
+              aria-label="Conversation"
+              aria-live="polite"
+              className="flex flex-col gap-6"
+            >
+              <UserBubble>{pending}</UserBubble>
+              <TypingIndicator />
+            </div>
+          )}
+        </div>
       </div>
-      <Button type="submit" disabled={busy}>
-        {busy ? 'Starting…' : 'Start conversation'}
-      </Button>
-      {error ? <Alert>{error}</Alert> : null}
-    </form>
+      <Composer
+        value={draft}
+        onChange={setDraft}
+        onSend={() => send()}
+        onStop={stop}
+        sending={pending !== null}
+        placeholder={campaignName ? `Ask about ${campaignName}…` : 'Message ZUILT…'}
+        above={
+          <>
+            {error ? (
+              <div className="mb-2">
+                <Alert>{error}</Alert>
+              </div>
+            ) : null}
+            <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
+              <label htmlFor="agent-scope" className="text-xs font-medium text-muted">
+                About
+              </label>
+              <select
+                id="agent-scope"
+                value={scope}
+                disabled={pending !== null}
+                onChange={(e) => setScope(e.target.value)}
+                className="h-8 max-w-[16rem] truncate rounded-full border border-line bg-surface px-3 text-xs font-medium text-ink outline-none transition hover:border-line-strong focus:border-brand focus:ring-4 focus:ring-brand/15"
+              >
+                <option value="">My profile and workspace</option>
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Campaign: {c.name}
+                  </option>
+                ))}
+              </select>
+              <span className="hidden text-[11px] text-subtle sm:inline">
+                {scope
+                  ? 'Answers are saved to this campaign.'
+                  : 'Answers are saved to your professional profile.'}
+              </span>
+            </div>
+          </>
+        }
+      />
+    </ChatFrame>
   );
 }
 
@@ -164,7 +615,7 @@ function ClarificationCard({
   const [busy, setBusy] = useState(false);
   if (q.status !== 'open') {
     return (
-      <div className="rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs text-muted">
+      <div className="rounded-xl border border-line bg-surface px-3 py-2 text-xs text-muted">
         <span className="font-medium text-ink">{q.label}</span> ·{' '}
         {q.status === 'answered'
           ? `answered: ${q.answerType === 'choice' ? (q.options.find((o) => o.value === q.answer)?.label ?? q.answer) : q.answer} (saved to ${q.savesTo})`
@@ -182,7 +633,7 @@ function ClarificationCard({
   return (
     <form
       onSubmit={submit}
-      className="flex flex-col gap-2 rounded-lg border border-brand-200 bg-brand-50/50 p-3"
+      className="flex flex-col gap-2 rounded-2xl border border-brand-200 bg-brand-50/50 p-4"
     >
       <p className="text-sm font-medium">{q.question}</p>
       <p className="text-xs text-muted">
@@ -286,19 +737,30 @@ function SuggestionRow({
   );
 }
 
+// ---- Thread (/app/agent/[id]) --------------------------------------------------
+
 export function AgentChat({ workspaceId, initial }: { workspaceId: string; initial: AgentDetail }) {
   const router = useRouter();
   const [detail, setDetail] = useState(initial);
   const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [stopped, setStopped] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const seq = useRef(0);
   const c = detail.conversation;
   const base = `/api/workspaces/${workspaceId}/agent/conversations/${c.id}`;
   const readOnly = c.campaign?.status === 'archived';
+  const scroll = useAutoScroll(`${detail.messages.length}:${pending ?? ''}:${stopped ?? ''}`);
+
+  const update = (next: AgentDetail) => {
+    setStopped(null);
+    setDetail(next);
+  };
 
   async function refresh() {
     const res = await api<AgentDetail>(base);
-    if (res.ok) setDetail(res.data);
+    if (res.ok) update(res.data);
   }
 
   // Background specialists report progress: refresh while any of their work is open.
@@ -307,21 +769,36 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
     if (!workOpen) return;
     const timer = setInterval(async () => {
       const res = await api<AgentDetail>(base);
-      if (res.ok) setDetail(res.data);
+      if (res.ok) {
+        setStopped(null);
+        setDetail(res.data);
+      }
     }, 4_000);
     return () => clearInterval(timer);
   }, [workOpen, base]);
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft.trim()) return;
-    setSending(true);
-    setError(null);
-    const res = await api<AgentDetail>(`${base}/messages`, { body: { content: draft } });
-    setSending(false);
-    if (!res.ok) return setError(firstError(res) ?? res.error.message);
+  async function send(text: string = draft) {
+    if (!text.trim() || pending || readOnly) return;
+    const mine = ++seq.current;
+    setPending(text);
     setDraft('');
-    setDetail(res.data);
+    setError(null);
+    scroll.scrollToBottom();
+    const res = await api<AgentDetail>(`${base}/messages`, { body: { content: text } });
+    if (mine !== seq.current) return; // the reader stopped waiting
+    setPending(null);
+    if (!res.ok) {
+      setDraft(text);
+      setError(firstError(res) ?? res.error.message);
+      return;
+    }
+    update(res.data);
+  }
+
+  function stop() {
+    seq.current++;
+    setStopped(pending);
+    setPending(null);
   }
 
   const answer = async (q: ClarificationView, value: string) => {
@@ -329,13 +806,13 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
       body: { answer: value },
     });
     if (!res.ok) return firstError(res) ?? res.error.message;
-    setDetail(res.data);
+    update(res.data);
     return null;
   };
   const dismiss = async (q: ClarificationView) => {
     const res = await api<AgentDetail>(`${base}/clarifications/${q.id}/dismiss`, { body: {} });
     if (!res.ok) return res.error.message;
-    setDetail(res.data);
+    update(res.data);
     return null;
   };
 
@@ -343,134 +820,185 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
     detail.clarifications.filter((q) => q.askedInMessageId === messageId);
   const suggestionsFor = (messageId: string) =>
     detail.suggestions.filter((s) => s.messageId === messageId);
+  const openChecks = detail.assessment.requirements.filter((r) => r.status !== 'satisfied').length;
+  const newChatHref = (
+    c.campaign && !readOnly ? `/app/agent?campaign=${c.campaign.id}` : '/app/agent'
+  ) as Route;
+  const empty = detail.messages.length === 0 && pending === null && stopped === null;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
-      <section aria-label="Conversation" className="flex min-w-0 flex-col gap-4">
-        {!detail.aiConfigured ? <Alert tone="info">{AI_NOT_CONFIGURED_COPY}</Alert> : null}
-        {readOnly ? (
-          <Alert tone="info">This campaign is archived, so this conversation is read-only.</Alert>
-        ) : null}
-        {detail.messages.length === 0 ? (
-          <div className="flex flex-col items-center rounded-card border border-dashed border-line-strong bg-white/60 px-6 py-10 text-center">
-            <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-600 text-white shadow-glow">
-              <Icon name="agent" className="h-5 w-5" />
-            </span>
-            <p className="mt-4 text-[15px] font-semibold text-ink">Start the conversation</p>
-            <p className="mt-1 max-w-sm text-sm text-muted">
-              Tell ZUILT what you want to achieve. It will check what it already knows and ask only
-              for what is missing.
-            </p>
-          </div>
-        ) : null}
-        <ol className="flex flex-col gap-4">
-          {detail.messages.map((m) => (
-            <li
-              key={m.id}
-              className={`flex flex-col gap-2 ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+    <ChatFrame
+      header={
+        <>
+          <ChatTitle
+            title={c.title ?? 'New conversation'}
+            subtitle={`${c.campaign ? `Campaign: ${c.campaign.name}` : 'Profile and workspace'} · only you can see this`}
+          />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDetailsOpen(true)}
+              aria-label={`Conversation details${openChecks > 0 ? `, ${openChecks} check${openChecks === 1 ? '' : 's'} need attention` : ''}`}
+              aria-haspopup="dialog"
             >
-              <div
-                className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-card ${
-                  m.role === 'user'
-                    ? 'rounded-br-md bg-gradient-to-br from-brand-600 to-brand-700 text-white'
-                    : m.kind === 'notice'
-                      ? 'rounded-bl-md border border-line bg-surface text-slate-700'
-                      : 'rounded-bl-md border border-line bg-white text-ink'
-                }`}
-              >
-                <p
-                  className={`mb-1 text-xs font-semibold ${m.role === 'user' ? 'text-brand-100' : 'text-muted'}`}
+              <Icon name="sliders" className="h-4 w-4" />
+              <span className="hidden sm:inline">Details</span>
+              {openChecks > 0 ? (
+                <span
+                  aria-hidden
+                  className="grid h-5 min-w-5 place-items-center rounded-full bg-amber-100 px-1 text-[11px] font-semibold text-amber-800"
                 >
-                  {authorLabel(m)}
-                </p>
-                <p className="whitespace-pre-line break-words">{m.content}</p>
-                <References payload={m.payload} />
-                <ExecutionProgress payload={m.payload} executions={detail.executions} />
-              </div>
-              {questionsFor(m.id).map((q) => (
-                <div key={q.id} className="w-full max-w-[90%]">
-                  <ClarificationCard q={q} onAnswer={answer} onDismiss={dismiss} />
-                </div>
-              ))}
-              {suggestionsFor(m.id).length > 0 ? (
-                <div className="w-full max-w-[90%] rounded-lg border border-amber-200 bg-amber-50/40 px-3 py-1">
-                  <p className="pt-2 text-xs font-semibold text-amber-900">
-                    Suggested from what you said — saved to{' '}
-                    {c.campaign ? 'this campaign' : 'your profile review queue'} as unverified
-                  </p>
-                  <ul className="divide-y divide-amber-100">
-                    {suggestionsFor(m.id).map((s) => (
-                      <SuggestionRow
-                        key={s.id}
-                        s={s}
-                        workspaceId={workspaceId}
-                        campaignId={c.campaign?.id ?? null}
-                        onChanged={refresh}
-                      />
-                    ))}
-                  </ul>
+                  {openChecks}
+                </span>
+              ) : null}
+            </Button>
+            <ButtonLink href={newChatHref} variant="secondary" size="sm" aria-label="New chat">
+              <Icon name="plus" className="h-4 w-4" />
+              <span className="hidden sm:inline">New chat</span>
+            </ButtonLink>
+          </div>
+        </>
+      }
+    >
+      <div ref={scroll.ref} onScroll={scroll.onScroll} className="flex-1 overflow-y-auto">
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6">
+          {!detail.aiConfigured ? <Alert tone="info">{AI_NOT_CONFIGURED_COPY}</Alert> : null}
+          {readOnly ? (
+            <Alert tone="info">This campaign is archived, so this conversation is read-only.</Alert>
+          ) : null}
+          {empty ? (
+            <ChatWelcome
+              prompts={c.campaign ? CAMPAIGN_PROMPTS : SUGGESTED_PROMPTS}
+              disabled={readOnly}
+              onPick={(p) => send(p)}
+            />
+          ) : (
+            <div role="log" aria-label="Conversation" aria-live="polite">
+              <ol className="flex flex-col gap-7">
+                {detail.messages.map((m) => (
+                  <li key={m.id}>
+                    {m.role === 'user' ? (
+                      <UserBubble>{m.content}</UserBubble>
+                    ) : (
+                      <AssistantMessage m={m} executions={detail.executions}>
+                        {questionsFor(m.id).map((q) => (
+                          <ClarificationCard
+                            key={q.id}
+                            q={q}
+                            onAnswer={answer}
+                            onDismiss={dismiss}
+                          />
+                        ))}
+                        {suggestionsFor(m.id).length > 0 ? (
+                          <div className="rounded-2xl border border-amber-200 bg-amber-50/50 px-4 py-1">
+                            <p className="pt-2.5 text-xs font-semibold text-amber-900">
+                              Suggested from what you said — saved to{' '}
+                              {c.campaign ? 'this campaign' : 'your profile review queue'} as
+                              unverified
+                            </p>
+                            <ul className="divide-y divide-amber-100">
+                              {suggestionsFor(m.id).map((s) => (
+                                <SuggestionRow
+                                  key={s.id}
+                                  s={s}
+                                  workspaceId={workspaceId}
+                                  campaignId={c.campaign?.id ?? null}
+                                  onChanged={refresh}
+                                />
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </AssistantMessage>
+                    )}
+                  </li>
+                ))}
+                {stopped !== null ? (
+                  <li>
+                    <UserBubble caption="Stopped waiting. If ZUILT finishes this reply, it shows up when the conversation next updates.">
+                      {stopped}
+                    </UserBubble>
+                  </li>
+                ) : null}
+                {pending !== null ? (
+                  <li>
+                    <UserBubble>{pending}</UserBubble>
+                  </li>
+                ) : null}
+              </ol>
+              {pending !== null ? (
+                <div className="mt-7">
+                  <TypingIndicator />
                 </div>
               ) : null}
-            </li>
-          ))}
-        </ol>
-        {!readOnly ? (
-          <form
-            onSubmit={send}
-            className="sticky bottom-3 flex flex-col gap-2 rounded-card border border-line bg-white/95 p-3 shadow-raised backdrop-blur"
-          >
-            <label htmlFor="agent-message" className="sr-only">
-              Message
-            </label>
-            <textarea
-              id="agent-message"
-              rows={3}
-              maxLength={MESSAGE_MAX_CHARS}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Ask a question or describe what you want to achieve…"
-              className={`${inputClass} resize-none border-transparent shadow-none hover:border-transparent focus:border-transparent focus:ring-0`}
-            />
-            {error ? <Alert>{error}</Alert> : null}
-            <div className="flex items-center justify-between gap-2">
-              <span className="px-1 text-xs text-muted">
-                ZUILT does not send or submit anything on your behalf in this version.
-              </span>
-              <Button type="submit" disabled={sending || !draft.trim()}>
-                {sending ? <Spinner /> : <Icon name="send" className="h-4 w-4" />}
-                {sending ? 'Thinking…' : 'Send'}
-              </Button>
             </div>
-          </form>
-        ) : null}
-      </section>
-      <aside className="flex flex-col gap-4" aria-label="What ZUILT knows">
-        <div className="rounded-card border border-line bg-white p-5 shadow-card">
-          <h2 className="text-sm font-semibold text-ink">What ZUILT checked</h2>
-          <p className="mb-3 mt-1 text-xs text-muted">
-            ZUILT’s own rules, using{' '}
-            {c.campaign ? (
-              <Link
-                className="font-semibold text-brand"
-                href={`/app/campaigns/${c.campaign.id}` as Route}
-              >
-                this campaign
-              </Link>
-            ) : (
-              <Link className="font-semibold text-brand" href={'/app/profile' as Route}>
-                your profile
-              </Link>
-            )}{' '}
-            and your CV library.
-          </p>
-          <RequirementList requirements={detail.assessment.requirements} />
+          )}
         </div>
-        <ConversationActions
-          workspaceId={workspaceId}
-          conversation={c}
-          onRenamed={() => router.refresh()}
+      </div>
+      {!scroll.atBottom && !empty ? <JumpToLatest onClick={() => scroll.scrollToBottom()} /> : null}
+      {!readOnly ? (
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onSend={() => send()}
+          onStop={stop}
+          sending={pending !== null}
+          placeholder="Reply to ZUILT…"
+          above={
+            error ? (
+              <div className="mb-2">
+                <Alert>{error}</Alert>
+              </div>
+            ) : null
+          }
         />
-      </aside>
+      ) : null}
+      <ConversationDetails
+        open={detailsOpen}
+        onClose={() => setDetailsOpen(false)}
+        workspaceId={workspaceId}
+        conversation={c}
+        requirements={detail.assessment.requirements}
+        onRenamed={() => {
+          setDetailsOpen(false);
+          router.refresh();
+          void refresh();
+        }}
+      />
+    </ChatFrame>
+  );
+}
+
+function AssistantMessage({
+  m,
+  executions,
+  children,
+}: {
+  m: MessageView;
+  executions: AgentExecutionView[];
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <AssistantAvatar />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <div>
+          <p className="mb-1 text-xs font-semibold text-muted">{authorLabel(m)}</p>
+          <div
+            className={cx(
+              'text-[15px] leading-relaxed text-ink sm:text-sm sm:leading-relaxed',
+              m.kind === 'notice' &&
+                'rounded-2xl border border-line bg-surface px-4 py-3 text-slate-700',
+            )}
+          >
+            <ChatMarkdown content={m.content} />
+            <References payload={m.payload} />
+            <ExecutionProgress payload={m.payload} executions={executions} />
+          </div>
+        </div>
+        {children}
+      </div>
     </div>
   );
 }
@@ -502,61 +1030,120 @@ function References({ payload }: { payload: Record<string, unknown> }) {
   );
 }
 
-function ConversationActions({
+function ConversationDetails({
+  open,
+  onClose,
   workspaceId,
   conversation,
+  requirements,
   onRenamed,
 }: {
+  open: boolean;
+  onClose: () => void;
   workspaceId: string;
   conversation: ConversationView;
+  requirements: Requirement[];
   onRenamed: () => void;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const base = `/api/workspaces/${workspaceId}/agent/conversations/${conversation.id}`;
   async function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const title = String(new FormData(event.currentTarget).get('title') ?? '');
+    setBusy(true);
     const res = await api(base, { method: 'PATCH', body: { title } });
+    setBusy(false);
     if (!res.ok) return setError(firstError(res));
     setError(null);
     onRenamed();
   }
   return (
-    <div className="rounded-card border border-line bg-white p-4">
-      <form onSubmit={rename} className="flex flex-col gap-2">
-        <label htmlFor="title" className="text-sm font-semibold">
-          Conversation title
-        </label>
-        <input
-          id="title"
-          name="title"
-          defaultValue={conversation.title ?? ''}
-          maxLength={120}
-          className={inputClass}
-        />
-        <Button type="submit" variant="secondary">
-          Rename
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Conversation details"
+      description="Only you can see this conversation."
+      footer={
+        <Button variant="secondary" onClick={onClose}>
+          Close
         </Button>
-      </form>
-      <Button
-        variant="ghost"
-        className="mt-3 text-red-600 hover:text-red-700"
-        onClick={async () => {
-          if (
-            !window.confirm(
-              'Delete this conversation? Answers already saved stay where they were saved.',
-            )
-          )
-            return;
-          const res = await api(base, { method: 'DELETE' });
-          if (!res.ok) return setError(res.error.message);
-          router.push('/app/agent' as Route);
-        }}
-      >
-        Delete conversation
-      </Button>
-      {error ? <Alert>{error}</Alert> : null}
-    </div>
+      }
+    >
+      <div className="flex max-h-[60vh] flex-col gap-6 overflow-y-auto pr-1">
+        <section aria-labelledby="agent-checks-title">
+          <div className="flex items-center justify-between gap-2">
+            <h3 id="agent-checks-title" className="text-sm font-semibold text-ink">
+              What ZUILT checked
+            </h3>
+            <Badge
+              tone={requirements.some((r) => r.status !== 'satisfied') ? 'warning' : 'success'}
+            >
+              {requirements.filter((r) => r.status === 'satisfied').length}/{requirements.length} OK
+            </Badge>
+          </div>
+          <p className="mb-3 mt-1 text-xs text-muted">
+            ZUILT’s own rules, using{' '}
+            {conversation.campaign ? (
+              <Link
+                className="font-semibold text-brand"
+                href={`/app/campaigns/${conversation.campaign.id}` as Route}
+              >
+                this campaign
+              </Link>
+            ) : (
+              <Link className="font-semibold text-brand" href={'/app/profile' as Route}>
+                your profile
+              </Link>
+            )}{' '}
+            and your CV library.
+          </p>
+          <RequirementList requirements={requirements} />
+        </section>
+        <section className="border-t border-line pt-5">
+          <form onSubmit={rename} className="flex flex-col gap-2">
+            <label htmlFor="agent-title" className="text-sm font-semibold text-ink">
+              Conversation title
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="agent-title"
+                name="title"
+                defaultValue={conversation.title ?? ''}
+                maxLength={120}
+                className={inputClass}
+              />
+              <Button type="submit" variant="secondary" disabled={busy}>
+                Rename
+              </Button>
+            </div>
+          </form>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-4 text-red-600 hover:bg-red-50 hover:text-red-700"
+            onClick={async () => {
+              if (
+                !window.confirm(
+                  'Delete this conversation? Answers already saved stay where they were saved.',
+                )
+              )
+                return;
+              const res = await api(base, { method: 'DELETE' });
+              if (!res.ok) return setError(res.error.message);
+              router.push('/app/agent' as Route);
+            }}
+          >
+            Delete conversation
+          </Button>
+          {error ? (
+            <div className="mt-3">
+              <Alert>{error}</Alert>
+            </div>
+          ) : null}
+        </section>
+      </div>
+    </Dialog>
   );
 }

@@ -15,7 +15,8 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)     |
 | M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)    |
 | Backend API on Rumpty (hosting refactor)  | Done                        | PR #12 (`26d0739`) |
-| Landing page and UI refresh               | In review                   | draft PR           |
+| Landing page and UI refresh               | Done                        | PR #13 (`aa270bd`) |
+| Agent chat redesign                       | In review                   | draft PR           |
 | M9 Application intelligence and approvals | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
@@ -60,6 +61,44 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-27 — Agent chat redesign (owner request, not a milestone)
+
+**Owner request:** make the agent interface feel like a modern AI chat app and remove the
+conversations list, so the agent page is only the chat.
+
+**Delivered (web only; no API, migration, env or table changes)**
+
+- `/app/agent` is now just a full-height chat (`AgentHome`): no "New conversation" card and no
+  "Your conversations" list. A welcoming empty state with four suggested prompts (campaign-specific
+  prompts when a campaign is chosen), a compact "About" scope picker above the composer (profile or a
+  current campaign; `?campaign=` still pre-selects it). The first message calls the existing
+  `POST …/agent/conversations` then `POST …/conversations/:id/messages`, then opens the thread; a
+  conversation created by a first message that then fails is reused on retry.
+- `/app/agent/[conversationId]` still loads any thread (links from Activity keep working). Header with
+  title and scope, a **Details** button (badge = checks needing attention) opening a dialog with "What
+  ZUILT checked", rename and delete (moved out of the old sidebar), and a **New chat** button (same
+  campaign when the thread has one).
+- Chat UI (`components/agent.tsx`): centred column, user bubbles right, assistant replies with the
+  ZUILT mark, clarification and suggestion cards inline, typing indicator while waiting, auto-scroll
+  that respects a reader who scrolled up plus a "jump to latest" button, sticky composer with
+  auto-growing textarea, Enter to send / Shift+Enter new line (IME-safe), send ↔ stop button, character
+  count near the limit, `role="log"` live region, mobile layout. The API reply is not streamed, so
+  **Stop** stops waiting (the reply, if the server finishes it, appears on the next update); it does
+  not cancel the request server-side.
+- `components/chat-markdown.tsx`: small dependency-free Markdown renderer for assistant replies
+  (paragraphs, headings, lists, code fences, inline code, bold, italic, http(s) links) that builds
+  React elements only — no raw HTML. User messages render as typed.
+- `app/app/agent/loading.tsx` chat skeleton; icons `stop`, `arrow-up`, `arrow-down`, `sliders` in
+  `components/ui.tsx`. `NewConversationForm` and the sidebar `ConversationActions` were removed.
+
+**Tests:** `components/agent.test.ts` (12: page renders no list even when the API returns
+conversations, campaign pre-select, empty state and prompts, composer accessibility and disabled send,
+Enter/Shift+Enter/IME key handling, markdown for assistant only, details badge, read-only archived
+thread, New chat keeps campaign, loading skeleton) and `components/chat-markdown.test.ts` (4).
+
+**Not done / notes:** previous conversations are no longer listed on the agent page (by request);
+they stay reachable by link (e.g. from Activity). No streaming (the API returns whole replies).
 
 ## 2026-12-27 — Landing page and UI refresh (owner request, not a milestone)
 
