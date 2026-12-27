@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import type { PendingInvitation } from '@zuilt/workspaces';
 import { SignOutButton } from '@/components/auth-forms';
-import { Alert, Brand, Card, PageShell } from '@/components/ui';
+import { Alert, Badge, Brand, Card, PageShell } from '@/components/ui';
 import { AcceptInvitationButton, CreateWorkspaceForm } from '@/components/workspace-forms';
 import { backendData } from '@/lib/server/backend';
 import { nextStepFor, requireSignedIn } from '@/lib/server/viewer';
@@ -27,7 +27,10 @@ export default async function WorkspaceStep() {
         <SignOutButton />
       </div>
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Set up your workspace</h1>
+        <Badge tone="brand">Step 1 of 2</Badge>
+        <h1 className="mt-3 text-2xl font-bold tracking-tight text-ink sm:text-[1.75rem]">
+          Set up your workspace
+        </h1>
         <p className="mt-1 text-sm text-muted">
           Everything in ZUILT (your profile, CVs, campaigns) lives in a workspace. Create one, or
           join a workspace you were invited to.
@@ -39,10 +42,7 @@ export default async function WorkspaceStep() {
           <h2 className="mb-4 text-lg font-semibold">Invitations for {viewer.user.email}</h2>
           <ul className="flex flex-col gap-4">
             {invitations.map((inv) => (
-              <li
-                key={inv.id}
-                className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4"
-              >
+              <li key={inv.id} className="flex flex-col gap-3 rounded-xl border border-line p-4">
                 <div>
                   <p className="font-semibold">{inv.workspaceName}</p>
                   <p className="text-sm text-muted">

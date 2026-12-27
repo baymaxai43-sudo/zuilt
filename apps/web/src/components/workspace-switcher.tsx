@@ -100,7 +100,7 @@ export function WorkspaceSwitcher({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left shadow-sm transition hover:border-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+        className="flex w-full items-center gap-3 rounded-xl border border-line bg-white px-3 py-2.5 text-left shadow-card transition hover:border-line-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
       >
         <WorkspaceMark name={active.name} />
         <span className="min-w-0 flex-1">
@@ -127,7 +127,7 @@ export function WorkspaceSwitcher({
         <div
           ref={panelRef}
           id={panelId}
-          className="absolute left-0 right-0 z-40 mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+          className="absolute left-0 right-0 z-40 mt-2 overflow-hidden rounded-xl border border-line bg-white shadow-raised"
         >
           <p className="px-3 pb-1 pt-3 text-xs font-medium uppercase tracking-wide text-muted">
             Your workspaces
@@ -173,7 +173,7 @@ export function WorkspaceSwitcher({
               {error}
             </p>
           ) : null}
-          <div className="border-t border-slate-200 py-1">
+          <div className="border-t border-line py-1">
             <Link
               href={'/app/workspaces/new' as Route}
               onClick={() => {
@@ -208,7 +208,7 @@ function WorkspaceMark({ name, small = false }: { name: string; small?: boolean 
   return (
     <span
       aria-hidden
-      className={`flex shrink-0 items-center justify-center rounded-lg bg-brand/10 font-semibold text-brand ${
+      className={`flex shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-violet-600 font-semibold text-white ${
         small ? 'h-7 w-7 text-xs' : 'h-9 w-9 text-sm'
       }`}
     >

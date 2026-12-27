@@ -9,14 +9,17 @@ import { AUTOMATION_MODE_COPY, optionLabel } from '@zuilt/campaigns/model';
  */
 
 const STATUS_STYLE: Record<CampaignView['status'], string> = {
-  active: 'bg-emerald-50 text-emerald-800',
-  paused: 'bg-amber-50 text-amber-800',
-  archived: 'bg-slate-100 text-slate-600',
+  active: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  paused: 'bg-amber-50 text-amber-800 ring-amber-200',
+  archived: 'bg-slate-100 text-slate-600 ring-slate-200',
 };
 
 export function CampaignStatusBadge({ status }: { status: CampaignView['status'] }) {
   return (
-    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLE[status]}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_STYLE[status]}`}
+    >
+      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
       {optionLabel(status)}
     </span>
   );
@@ -24,9 +27,9 @@ export function CampaignStatusBadge({ status }: { status: CampaignView['status']
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div>
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className="text-sm font-medium" title={hint}>
+    <div className="min-w-0 rounded-xl bg-surface px-3 py-2.5">
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-subtle">{label}</dt>
+      <dd className="mt-0.5 truncate text-sm font-medium text-ink" title={hint ?? value}>
         {value}
       </dd>
     </div>
@@ -45,21 +48,21 @@ export function targetLine(c: CampaignView): string {
 
 export function CampaignCard({ campaign: c }: { campaign: CampaignView }) {
   return (
-    <li className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <li className="group relative flex flex-col gap-4 rounded-card border border-line bg-white p-5 shadow-card transition hover:border-brand-200 hover:shadow-raised">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <Link
             href={`/app/campaigns/${c.id}` as Route}
-            className="text-base font-semibold hover:text-brand"
+            className="text-base font-semibold text-ink after:absolute after:inset-0 after:rounded-card group-hover:text-brand"
           >
             {c.name}
           </Link>
-          <p className="mt-0.5 text-sm">{c.targetRole}</p>
+          <p className="mt-0.5 text-sm text-ink/80">{c.targetRole}</p>
           <p className="text-xs text-muted">{targetLine(c) || 'Any location'}</p>
         </div>
         <CampaignStatusBadge status={c.status} />
       </div>
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <Stat label="Selected CV" value={c.primaryCv ? c.primaryCv.title : 'None selected'} />
         <Stat
           label="Opportunities"

@@ -91,6 +91,13 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 
 ## Known gaps
 
+- **Landing / UI refresh (2026-12-27):** no browser-level visual or Playwright tests (the repo has
+  no Playwright/RTL setup; landing and primitives are covered by server-render tests). Dark mode
+  not built (light theme only). Early access is messaging only by owner decision: **no waitlist,
+  no `early_access_signups` table, no migration** — CTAs go to `/register`. Some inner component
+  copy still predates M8 (for example the campaign discovery setting says discovery "arrives in
+  milestone M8"); copy changes were out of scope for a visual refresh.
+
 - **M4:** extraction and portfolio fetch endpoints (which will cost AI/Firecrawl credits once keys are
   set) are not rate limited yet; add per-user limits in `createApiRoute` before enabling keys in a
   public deployment (planned with credits, M11, or earlier).

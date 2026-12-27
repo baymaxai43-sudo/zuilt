@@ -18,7 +18,7 @@ import type {
 import { api } from '@/lib/client/api';
 import { firstError } from './profile-editor';
 import { EXECUTION_STATUS_COPY, ExecutionSteps, isOpen } from './activity';
-import { Alert, Button } from './ui';
+import { Alert, Button, Icon, Spinner } from './ui';
 
 /**
  * The central assistant (spec §4.4): one conversation per scope, the questions it asks,
@@ -32,7 +32,7 @@ export type AgentDetail = ConversationDetail & {
 };
 
 const inputClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20';
+  'w-full rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15';
 
 export function NewConversationForm({
   workspaceId,
@@ -164,7 +164,7 @@ function ClarificationCard({
   const [busy, setBusy] = useState(false);
   if (q.status !== 'open') {
     return (
-      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-muted">
+      <div className="rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs text-muted">
         <span className="font-medium text-ink">{q.label}</span> ·{' '}
         {q.status === 'answered'
           ? `answered: ${q.answerType === 'choice' ? (q.options.find((o) => o.value === q.answer)?.label ?? q.answer) : q.answer} (saved to ${q.savesTo})`
@@ -182,7 +182,7 @@ function ClarificationCard({
   return (
     <form
       onSubmit={submit}
-      className="flex flex-col gap-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-brand-200 bg-brand-50/50 p-3"
     >
       <p className="text-sm font-medium">{q.question}</p>
       <p className="text-xs text-muted">
@@ -352,10 +352,16 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
           <Alert tone="info">This campaign is archived, so this conversation is read-only.</Alert>
         ) : null}
         {detail.messages.length === 0 ? (
-          <p className="text-sm text-muted">
-            Tell ZUILT what you want to achieve. It will check what it already knows and ask only
-            for what is missing.
-          </p>
+          <div className="flex flex-col items-center rounded-card border border-dashed border-line-strong bg-white/60 px-6 py-10 text-center">
+            <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-600 text-white shadow-glow">
+              <Icon name="agent" className="h-5 w-5" />
+            </span>
+            <p className="mt-4 text-[15px] font-semibold text-ink">Start the conversation</p>
+            <p className="mt-1 max-w-sm text-sm text-muted">
+              Tell ZUILT what you want to achieve. It will check what it already knows and ask only
+              for what is missing.
+            </p>
+          </div>
         ) : null}
         <ol className="flex flex-col gap-4">
           {detail.messages.map((m) => (
@@ -364,16 +370,16 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
               className={`flex flex-col gap-2 ${m.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm ${
+                className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-card ${
                   m.role === 'user'
-                    ? 'bg-brand text-white'
+                    ? 'rounded-br-md bg-gradient-to-br from-brand-600 to-brand-700 text-white'
                     : m.kind === 'notice'
-                      ? 'border border-slate-200 bg-slate-50 text-slate-700'
-                      : 'border border-slate-200 bg-white'
+                      ? 'rounded-bl-md border border-line bg-surface text-slate-700'
+                      : 'rounded-bl-md border border-line bg-white text-ink'
                 }`}
               >
                 <p
-                  className={`mb-1 text-xs font-semibold ${m.role === 'user' ? 'text-indigo-100' : 'text-muted'}`}
+                  className={`mb-1 text-xs font-semibold ${m.role === 'user' ? 'text-brand-100' : 'text-muted'}`}
                 >
                   {authorLabel(m)}
                 </p>
@@ -409,7 +415,10 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
           ))}
         </ol>
         {!readOnly ? (
-          <form onSubmit={send} className="flex flex-col gap-2 border-t border-slate-100 pt-4">
+          <form
+            onSubmit={send}
+            className="sticky bottom-3 flex flex-col gap-2 rounded-card border border-line bg-white/95 p-3 shadow-raised backdrop-blur"
+          >
             <label htmlFor="agent-message" className="sr-only">
               Message
             </label>
@@ -420,14 +429,15 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Ask a question or describe what you want to achieve…"
-              className={inputClass}
+              className={`${inputClass} resize-none border-transparent shadow-none hover:border-transparent focus:border-transparent focus:ring-0`}
             />
             {error ? <Alert>{error}</Alert> : null}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">
+              <span className="px-1 text-xs text-muted">
                 ZUILT does not send or submit anything on your behalf in this version.
               </span>
               <Button type="submit" disabled={sending || !draft.trim()}>
+                {sending ? <Spinner /> : <Icon name="send" className="h-4 w-4" />}
                 {sending ? 'Thinking…' : 'Send'}
               </Button>
             </div>
@@ -435,8 +445,8 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
         ) : null}
       </section>
       <aside className="flex flex-col gap-4" aria-label="What ZUILT knows">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h2 className="text-sm font-semibold">What ZUILT checked</h2>
+        <div className="rounded-card border border-line bg-white p-5 shadow-card">
+          <h2 className="text-sm font-semibold text-ink">What ZUILT checked</h2>
           <p className="mb-3 mt-1 text-xs text-muted">
             ZUILT’s own rules, using{' '}
             {c.campaign ? (
@@ -513,7 +523,7 @@ function ConversationActions({
     onRenamed();
   }
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+    <div className="rounded-card border border-line bg-white p-4">
       <form onSubmit={rename} className="flex flex-col gap-2">
         <label htmlFor="title" className="text-sm font-semibold">
           Conversation title

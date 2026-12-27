@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import type { AgentExecutionView } from '@zuilt/agent';
 import { ActivityFeed } from '@/components/activity';
+import { PageHeader } from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
@@ -14,12 +15,11 @@ export default async function ActivityPage() {
   );
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Activity</h1>
-        <p className="mt-1 text-sm text-muted">
-          What the assistant is working on for you in {viewer.active.name} · visible only to you
-        </p>
-      </div>
+      <PageHeader
+        eyebrow={viewer.active.name}
+        title="Activity"
+        description="What your agent is working on, and what it has done. Visible only to you."
+      />
       <ActivityFeed workspaceId={viewer.active.workspaceId} initial={executions} />
     </div>
   );

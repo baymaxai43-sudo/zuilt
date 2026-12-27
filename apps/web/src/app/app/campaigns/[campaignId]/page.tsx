@@ -67,11 +67,14 @@ export default async function CampaignPage({ params }: Props) {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Link href={'/app/campaigns' as Route} className="text-sm font-semibold text-brand">
+        <Link
+          href={'/app/campaigns' as Route}
+          className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-ink"
+        >
           ← Campaigns
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{c.name}</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-[1.75rem]">{c.name}</h1>
           <CampaignStatusBadge status={c.status} />
         </div>
         <p className="mt-1 text-sm text-muted">
@@ -96,7 +99,9 @@ export default async function CampaignPage({ params }: Props) {
       ) : null}
 
       <Card>
-        <h2 className="text-lg font-semibold">Opportunities</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Opportunities
+        </h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Real openings found for this campaign, each with the link it came from and when it was
           retrieved. Scores are rule-based estimates from the listing text, not guarantees.
@@ -111,7 +116,9 @@ export default async function CampaignPage({ params }: Props) {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">CVs for this campaign</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          CVs for this campaign
+        </h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Only these CVs are used for this campaign; other campaigns keep their own selection.
         </p>
@@ -130,7 +137,9 @@ export default async function CampaignPage({ params }: Props) {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">Target and preferences</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Target and preferences
+        </h2>
         <p className="mb-4 mt-1 text-sm text-muted">Saved for this campaign only.</p>
         {c.permissions.canEdit ? (
           <CampaignForm
@@ -144,7 +153,9 @@ export default async function CampaignPage({ params }: Props) {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">Campaign context</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Campaign context
+        </h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Notes, preferences and constraints for this campaign. They are never shared with other
           campaigns.
@@ -157,7 +168,9 @@ export default async function CampaignPage({ params }: Props) {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">Campaign-only information</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Campaign-only information
+        </h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Facts that apply to this campaign only, for example a skill you want emphasised here. They
           are not added to your profile unless you choose “Add to profile”.
@@ -170,7 +183,9 @@ export default async function CampaignPage({ params }: Props) {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">Profile information this campaign can use</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Profile information this campaign can use
+        </h2>
         <p className="mt-1 text-sm text-muted">
           Information you added or verified in your{' '}
           <Link href={'/app/profile' as Route} className="font-semibold text-brand">
@@ -196,7 +211,7 @@ export default async function CampaignPage({ params }: Props) {
             <h3 className="mt-4 text-sm font-semibold">Portfolio projects (reuse allowed)</h3>
             <ul className="mt-2 flex flex-wrap gap-2">
               {bundle.portfolioProjects.map((p) => (
-                <li key={p.id} className="rounded-full bg-indigo-50 px-3 py-1 text-xs">
+                <li key={p.id} className="rounded-full bg-brand-50 px-3 py-1 text-xs">
                   {p.name}
                 </li>
               ))}
@@ -206,7 +221,7 @@ export default async function CampaignPage({ params }: Props) {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">Lifecycle</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">Lifecycle</h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Pause to stop work on this campaign for now. Archive to keep it read-only. Restored
           campaigns come back paused.

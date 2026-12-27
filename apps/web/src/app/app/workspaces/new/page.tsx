@@ -13,7 +13,7 @@ export default async function NewWorkspacePage() {
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Create a workspace</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-ink">Create a workspace</h1>
         <p className="mt-1 text-sm text-muted">
           Workspaces keep profiles, CVs and campaigns separate. You will be its owner, and it
           becomes your current workspace.

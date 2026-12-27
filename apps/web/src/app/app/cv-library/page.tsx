@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import type { CvView } from '@zuilt/identity';
 import { CvList, CvUploadForm } from '@/components/cv-library';
-import { Alert, Card } from '@/components/ui';
+import { Alert, ButtonLink, Card, CardHeader, Icon, PageHeader } from '@/components/ui';
 import { backendData, type IdentityCapabilities } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
@@ -20,17 +19,17 @@ export default async function CvLibraryPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">CV Library</h1>
-          <p className="mt-1 text-sm text-muted">
-            {active.name} · {cvs.length} {cvs.length === 1 ? 'CV' : 'CVs'}
-          </p>
-        </div>
-        <Link href="/app/profile" className="text-sm font-semibold text-brand">
-          Professional profile →
-        </Link>
-      </div>
+      <PageHeader
+        eyebrow={active.name}
+        title="CV Library"
+        description={`${cvs.length} ${cvs.length === 1 ? 'CV' : 'CVs'} · every version is kept, and extracted facts stay suggestions until you review them.`}
+        actions={
+          <ButtonLink href="/app/profile" variant="secondary">
+            <Icon name="user" className="h-4 w-4" />
+            Professional profile
+          </ButtonLink>
+        }
+      />
       {!capabilities.cvExtraction ? (
         <Alert tone="info">
           AI extraction is not configured on this deployment (no Gemini key). CVs are stored and
@@ -38,11 +37,10 @@ export default async function CvLibraryPage() {
         </Alert>
       ) : null}
       <Card>
-        <h2 className="text-lg font-semibold">Upload a CV</h2>
-        <p className="mb-4 mt-1 text-sm text-muted">
-          Files are stored privately in this workspace. Every upload is kept; a new version never
-          replaces the original.
-        </p>
+        <CardHeader
+          title="Upload a CV"
+          description="Files are stored privately in this workspace. Every upload is kept; a new version never replaces the original."
+        />
         <CvUploadForm workspaceId={active.workspaceId} capabilities={capabilities} />
       </Card>
       <CvList cvs={cvs} workspaceId={active.workspaceId} capabilities={capabilities} />

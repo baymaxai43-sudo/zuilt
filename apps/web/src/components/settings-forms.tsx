@@ -15,7 +15,7 @@ import { Alert, Button, Field } from './ui';
 type Role = 'owner' | 'admin' | 'member';
 
 const selectClass =
-  'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20';
+  'rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15';
 
 export function RenameWorkspaceForm({
   workspaceId,

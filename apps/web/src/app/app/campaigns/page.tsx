@@ -1,8 +1,7 @@
 import type { Metadata, Route } from 'next';
-import Link from 'next/link';
 import type { CampaignFilter, CampaignView } from '@zuilt/campaigns';
 import { CampaignCard } from '@/components/campaign-card';
-import { Card } from '@/components/ui';
+import { ButtonLink, EmptyState, Icon, PageHeader, Tabs } from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
@@ -28,47 +27,43 @@ export default async function CampaignsPage({ searchParams }: Props) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Campaigns</h1>
-          <p className="mt-1 text-sm text-muted">
-            {active.name} · each campaign has its own target, CVs, context and settings
-          </p>
-        </div>
-        <Link
-          href={'/app/campaigns/new' as Route}
-          className="inline-flex items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-        >
-          New campaign
-        </Link>
-      </div>
-      <nav aria-label="Campaign views" className="flex gap-2">
-        {TABS.map((t) => (
-          <Link
-            key={t.view}
-            href={
-              (t.view === 'current' ? '/app/campaigns' : '/app/campaigns?view=archived') as Route
-            }
-            aria-current={filter === t.view ? 'page' : undefined}
-            className={`rounded-full px-3 py-1 text-sm ${
-              filter === t.view ? 'bg-slate-900 text-white' : 'bg-slate-100 text-muted'
-            }`}
-          >
-            {t.label}
-          </Link>
-        ))}
-      </nav>
+      <PageHeader
+        eyebrow={active.name}
+        title="Campaigns"
+        description="Each campaign has its own target, CVs, context and automation settings."
+        actions={
+          <ButtonLink href={'/app/campaigns/new' as Route}>
+            <Icon name="plus" className="h-4 w-4" />
+            New campaign
+          </ButtonLink>
+        }
+      />
+      <Tabs
+        label="Campaign views"
+        items={TABS.map((t) => ({
+          href: (t.view === 'current' ? '/app/campaigns' : '/app/campaigns?view=archived') as Route,
+          label: t.label,
+          current: filter === t.view,
+        }))}
+      />
       {campaigns.length === 0 ? (
-        <Card>
-          <h2 className="text-lg font-semibold">
-            {filter === 'archived' ? 'No archived campaigns' : 'No campaigns yet'}
-          </h2>
-          <p className="mt-2 text-sm text-muted">
-            {filter === 'archived'
+        <EmptyState
+          icon="campaign"
+          title={filter === 'archived' ? 'No archived campaigns' : 'No campaigns yet'}
+          description={
+            filter === 'archived'
               ? 'Archived campaigns appear here and can be restored.'
-              : 'Create a campaign for each goal, for example “Frontend Developer — Remote — United Kingdom”.'}
-          </p>
-        </Card>
+              : 'Create a campaign for each goal, for example “Frontend Developer — Remote — United Kingdom”.'
+          }
+          action={
+            filter === 'archived' ? null : (
+              <ButtonLink href={'/app/campaigns/new' as Route}>
+                <Icon name="plus" className="h-4 w-4" />
+                Create your first campaign
+              </ButtonLink>
+            )
+          }
+        />
       ) : (
         <ul className="grid gap-4 lg:grid-cols-2">
           {campaigns.map((c) => (

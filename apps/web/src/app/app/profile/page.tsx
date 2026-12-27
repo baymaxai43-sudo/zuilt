@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import type { PortfolioSourceView, ProfileView } from '@zuilt/identity';
 import {
   AddFactForm,
@@ -7,7 +6,7 @@ import {
   ProfileSections,
   ReviewQueue,
 } from '@/components/profile-editor';
-import { Card } from '@/components/ui';
+import { ButtonLink, Card, PageHeader } from '@/components/ui';
 import { backendData, type IdentityCapabilities } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
@@ -33,29 +32,29 @@ export default async function ProfilePage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Professional profile</h1>
-          <p className="mt-1 text-sm text-muted">
-            {active.name} · {profile.facts.length} confirmed · {profile.pending.length} awaiting
-            review
-          </p>
-        </div>
-        <Link href="/app/cv-library" className="text-sm font-semibold text-brand">
-          ← CV Library
-        </Link>
-      </div>
+      <PageHeader
+        eyebrow={active.name}
+        title="Professional profile"
+        description={`${profile.facts.length} confirmed · ${profile.pending.length} awaiting review. Every fact shows where it came from.`}
+        actions={
+          <ButtonLink href="/app/cv-library" variant="secondary">
+            CV Library
+          </ButtonLink>
+        }
+      />
       <ReviewQueue pending={profile.pending} workspaceId={active.workspaceId} />
       <ProfileSections facts={profile.facts} workspaceId={active.workspaceId} />
       <Card>
-        <h2 className="text-lg font-semibold">Add information</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Add information
+        </h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Anything you add here is marked as provided by you.
         </p>
         <AddFactForm workspaceId={active.workspaceId} />
       </Card>
       <Card>
-        <h2 className="text-lg font-semibold">Portfolio</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">Portfolio</h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Add links to your portfolio or GitHub. Extracted projects are only kept once you confirm
           them, and are only reused in campaigns after an owner or admin allows it.

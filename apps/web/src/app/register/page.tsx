@@ -1,7 +1,8 @@
 import type { Metadata, Route } from 'next';
 import { redirect } from 'next/navigation';
 import { RegisterForm } from '@/components/auth-forms';
-import { Brand, Card, NotConfiguredNotice, PageShell } from '@/components/ui';
+import { AuthShell } from '@/components/auth-shell';
+import { NotConfiguredNotice } from '@/components/ui';
 import { safeNextPath } from '@/lib/auth/redirects';
 import { emailSchema } from '@zuilt/workspaces/schemas';
 import { getViewer } from '@/lib/server/viewer';
@@ -21,19 +22,15 @@ export default async function RegisterPage({
   const email = emailSchema.safeParse(params.email);
 
   return (
-    <PageShell>
-      <Brand />
-      <Card>
-        <h1 className="mb-1 text-2xl font-bold tracking-tight">Create your account</h1>
-        <p className="mb-6 text-sm text-muted">
-          Next you will create a workspace, or join one you were invited to.
-        </p>
-        {viewer.status === 'not_configured' ? (
-          <NotConfiguredNotice />
-        ) : (
-          <RegisterForm next={next} email={email.success ? email.data : undefined} />
-        )}
-      </Card>
-    </PageShell>
+    <AuthShell
+      title="Create your account"
+      description="We're just launching, and early members shape what comes next. After this you'll create a workspace, or join one you were invited to."
+    >
+      {viewer.status === 'not_configured' ? (
+        <NotConfiguredNotice />
+      ) : (
+        <RegisterForm next={next} email={email.success ? email.data : undefined} />
+      )}
+    </AuthShell>
   );
 }

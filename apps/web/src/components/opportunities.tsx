@@ -9,7 +9,7 @@ import type {
   OpportunityView,
 } from '@zuilt/opportunities';
 import { api } from '@/lib/client/api';
-import { Alert, Button } from './ui';
+import { Alert, Button, EmptyState } from './ui';
 
 /**
  * Campaign opportunities (spec §8, §9, M8): real listings with their source and
@@ -135,7 +135,7 @@ function OpportunityCard({
 }) {
   const m = o.match?.explanation;
   return (
-    <li className="rounded-xl border border-slate-200 p-4">
+    <li className="rounded-xl border border-line p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <a
@@ -296,24 +296,29 @@ export function CampaignOpportunitiesPanel({
           <p className="text-sm text-muted">Resume the campaign to search for opportunities.</p>
         )}
       </div>
-      <div className="flex gap-2 text-sm">
+      <div className="inline-flex gap-1 self-start rounded-control border border-line bg-white p-1 text-sm shadow-card">
         {(['active', 'dismissed'] as const).map((f) => (
           <button
             key={f}
             type="button"
             onClick={() => void switchFilter(f)}
-            className={`rounded-full px-3 py-1 ${filter === f ? 'bg-slate-900 text-white' : 'bg-slate-100'}`}
+            className={`rounded-lg px-3 py-1.5 font-medium transition-colors ${filter === f ? 'bg-ink text-white shadow-sm' : 'text-muted hover:bg-slate-100 hover:text-ink'}`}
           >
             {f === 'active' ? 'Current' : 'Dismissed'}
           </button>
         ))}
       </div>
       {data.opportunities.length === 0 ? (
-        <p className="text-sm text-muted">
-          {filter === 'active'
-            ? 'No opportunities yet. ZUILT only lists real openings it found, with their source.'
-            : 'Nothing dismissed.'}
-        </p>
+        <EmptyState
+          compact
+          icon={filter === 'active' ? 'search' : 'check'}
+          title={filter === 'active' ? 'No opportunities yet' : 'Nothing dismissed'}
+          description={
+            filter === 'active'
+              ? 'ZUILT only lists real openings it found, with their source.'
+              : 'Opportunities you dismiss appear here.'
+          }
+        />
       ) : (
         <ul className="flex flex-col gap-3">
           {data.opportunities.map((o) => (

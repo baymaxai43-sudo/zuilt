@@ -4,18 +4,19 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 
 ## Current status (resume here)
 
-| Milestone                                 | Status                      | Merged as         |
-| ----------------------------------------- | --------------------------- | ----------------- |
-| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`) |
-| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`) |
-| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`) |
-| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`) |
-| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`) |
-| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
-| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)    |
-| M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)   |
-| Backend API on Rumpty (hosting refactor)  | In review                   | draft PR          |
-| M9 Application intelligence and approvals | **Next**                    | —                 |
+| Milestone                                 | Status                      | Merged as          |
+| ----------------------------------------- | --------------------------- | ------------------ |
+| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`)  |
+| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`)  |
+| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`)  |
+| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`)  |
+| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`)  |
+| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)     |
+| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)     |
+| M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)    |
+| Backend API on Rumpty (hosting refactor)  | Done                        | PR #12 (`26d0739`) |
+| Landing page and UI refresh               | In review                   | draft PR           |
+| M9 Application intelligence and approvals | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
@@ -59,6 +60,62 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-27 — Landing page and UI refresh (owner request, not a milestone)
+
+**Objective.** A modern public landing page that explains ZUILT and says it is just launching
+("early access"), and one cohesive design system across every remaining page. Visual/UX only:
+routes, data flow, API calls and behaviour are unchanged.
+
+**Owner decision (2026-12-27).** "Early access" is **messaging only**: there is **no waitlist** — no
+table, no migration, no `/api/early-access` endpoint. Every "Get early access" / "Join early access"
+CTA goes to the normal sign-up page (`/register`). No database change in this PR.
+
+**Design system** (`apps/web`)
+
+- Tokens in `src/app/globals.css` (`@theme`, Tailwind v4 has no config file): colours (`ink`, `muted`,
+  `subtle`, `line`, `line-strong`, `surface`, `brand-50…900`, `accent`), radius (`rounded-card`,
+  `rounded-control`), shadows (`shadow-card`, `shadow-raised`, `shadow-glow`), a display type size,
+  motion keyframes. Global focus-visible outline, `prefers-reduced-motion` turns animation off.
+- Inter via `next/font/google` (`src/app/layout.tsx`, CSS variable `--font-inter`).
+- Primitives in `src/components/ui.tsx` (server-safe): `Button`/`ButtonLink`/`buttonClasses`
+  (variants, sizes), `Field`/`Input`, `TextAreaField`, `SelectField`, `controlClass`, `Card`,
+  `CardHeader`, `PageHeader`, `PageShell`, `Badge`, `Alert` (now with icon/title), `EmptyState`,
+  `Skeleton`/`PageSkeleton`, link `Tabs`, `Icon` set, `LogoMark`/`Brand`, `Spinner`.
+  `src/components/ui-client.tsx`: `Dialog` (native `<dialog>`) and `ToastProvider`/`useToast`
+  (provider mounted in the app shell). Existing exports kept their props.
+- App shell (`app-shell.tsx`): icon navigation with active indicator, logo, account footer, blurred
+  mobile top bar and drawer; same routes and access checks.
+
+**Pages restyled.** `/` (new landing), `/login`, `/register` (new split `AuthShell`),
+`/onboarding/workspace`, `/onboarding/cv` (step badges), `/app` overview (start panel + shortcuts,
+no invented numbers), `/app/agent`, `/app/agent/[id]` (chat bubbles, sticky composer, empty state),
+`/app/campaigns` (header, segmented tabs, empty state), `/app/campaigns/new`, `/app/campaigns/[id]`,
+`/app/cv-library`, `/app/profile`, `/app/activity`, `/app/settings`, `/app/invite`,
+`/app/workspaces/new`, `/app/[section]` (coming-soon sections), `/invite/[token]`, 404, error
+boundary. New: `app/app/loading.tsx` (skeleton inside the shell), `app/app/error.tsx` (error inside
+the shell). Onboarding deliberately has no `loading.tsx`: its pages redirect, and a loading
+boundary would stream them (200 + client redirect) instead of answering 307. Shared components (campaign card, campaigns, CV library,
+profile editor, opportunities, activity, settings and workspace forms, workspace switcher) moved
+to the tokens and control styles.
+
+**Landing page** (`src/app/page.tsx`, `src/components/landing.tsx`): static, server-rendered, no
+client JS of its own. Sticky nav, hero with "Early access · we're just launching" badge, product
+illustration built in code (labelled "Illustration of the product. Not real listings."), how it
+works (4 steps), features (central agent, campaigns, CV library & verified identity, opportunity
+discovery & matching, automation modes, activity; tailored applications/auto-apply and
+integrations marked "Coming soon"), trust & safety, FAQ (`<details>`), final CTA, footer. Skip
+link, one `h1`, decorative visuals `aria-hidden`, motion only under `motion-safe`.
+
+**Tests.** `apps/web/src/components/landing.test.ts` (8) and `ui.test.ts` (6): server-render the
+landing page and primitives (`react-dom/server`, no new dependencies; `vitest.config.ts` sets
+`esbuild.jsx = automatic`). Checks: single h1/landmarks, early-access copy, **every early-access CTA
+links to `/register`**, no form/email capture/`/api/early-access`, all sections and features,
+"Coming soon" labels, illustration caption, no model-company/host names, field ARIA wiring, alert
+roles, tabs `aria-current`. CI smoke: `/` serves the landing with `href="/register"`, unknown paths 404. The repo has no Playwright/RTL setup, so no browser tests were added.
+
+**Results.** format, lint, typecheck, secret scan, tests (all suites incl. DB integration on a
+throwaway Postgres 16), build: green. Web tests 38 → 52; total 470 → 484.
 
 ## 2026-12-27 — Backend HTTP API on Rumpty (hosting refactor)
 

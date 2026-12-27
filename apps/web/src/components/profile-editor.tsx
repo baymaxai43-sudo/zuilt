@@ -155,7 +155,7 @@ const SECTIONS: { title: string; categories: FactCategory[] }[] = [
 ];
 
 const inputClass =
-  'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20';
+  'rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15';
 
 function readValue(category: FactCategory, form: FormData): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -371,7 +371,7 @@ function FactRow({
             ) : null}
             <SourceBadge fact={fact} />
             {review && fact.evidence ? (
-              <blockquote className="mt-1 border-l-2 border-slate-200 pl-2 text-xs italic text-muted">
+              <blockquote className="mt-1 border-l-2 border-line pl-2 text-xs italic text-muted">
                 “{fact.evidence}”
               </blockquote>
             ) : null}
@@ -425,7 +425,9 @@ export function ReviewQueue({
   if (pending.length === 0) return null;
   return (
     <section className="rounded-2xl border border-amber-200 bg-amber-50/40 p-5 sm:p-6">
-      <h2 className="text-lg font-semibold">Review extracted information ({pending.length})</h2>
+      <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+        Review extracted information ({pending.length})
+      </h2>
       <p className="mt-1 text-sm text-muted">
         These were extracted by AI and are not treated as verified until you accept or correct them.
         Each shows the exact text it came from.
@@ -453,13 +455,13 @@ export function ProfileSections({
         return (
           <section
             key={section.title}
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+            className="rounded-card border border-line bg-white p-5 shadow-card sm:p-6"
           >
             <h2 className="text-base font-semibold">{section.title}</h2>
             {items.length === 0 ? (
               <p className="mt-2 text-sm text-muted">Nothing here yet.</p>
             ) : (
-              <ul className="mt-1 divide-y divide-slate-100">
+              <ul className="mt-1 divide-y divide-line">
                 {items.map((f) => (
                   <FactRow key={f.id} fact={f} workspaceId={workspaceId} />
                 ))}
@@ -597,7 +599,7 @@ export function PortfolioPanel({
       {sources.length === 0 ? <p className="text-sm text-muted">No portfolio links yet.</p> : null}
       <ul className="flex flex-col gap-3">
         {sources.map((s) => (
-          <li key={s.id} className="rounded-xl border border-slate-200 p-4">
+          <li key={s.id} className="rounded-xl border border-line p-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{s.url}</p>
@@ -675,7 +677,7 @@ export function PortfolioPanel({
               </div>
             </div>
             {s.projects.length ? (
-              <ul className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
+              <ul className="mt-3 divide-y divide-line border-t border-slate-100">
                 {s.projects.map((p) => (
                   <li
                     key={p.id}

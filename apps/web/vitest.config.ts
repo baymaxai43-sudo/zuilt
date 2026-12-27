@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
+  // Next compiles JSX itself (tsconfig jsx: preserve); tests render components directly.
+  esbuild: { jsx: 'automatic' },
   resolve: {
     alias: {
       '@': path.join(here, 'src'),
