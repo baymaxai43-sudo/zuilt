@@ -27,6 +27,11 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 | Deployed smoke of the worker on Rumpty (`render.yaml`) and the web app on Vercel                                                                                                                                                            | Blueprint and docs added in M6; no deployment was made from this work                                                                                                                                   | When the owner creates the services and enters the secrets                                                                 |
 | RLS through PostgREST with a real user JWT (supabase-js data calls)                                                                                                                                                                         | App does not use the Data API for these tables; tested via `SET ROLE` + claims, which is the same mechanism                                                                                             | With the live project (one smoke query per table)                                                                          |
 | Supabase Auth rate limits when sign-in runs server-side (all requests share the server IP)                                                                                                                                                  | Needs a live project to observe                                                                                                                                                                         | Same; see Known gaps                                                                                                       |
+| Live Serper search call (`SerperSearchProvider`: request shape, auth header, result parsing, quota/error answers) from the worker network                                                                                                   | Implemented in M8, but no `SERPER_API_KEY` was provided; the adapter is unit-tested with an injected `fetch`, the pipeline with a test search provider                                                  | With a key: run discovery on a real campaign and check the stored listings, source URLs and retrieval times                |
+| Live Firecrawl retrieval of real job listing pages during discovery (robots.txt, politeness gap, listing detection and normalisation on real job boards)                                                                                    | No `FIRECRAWL_API_KEY`; listing-page fetch is tested with a test adapter and local pages; without a key opportunities are stored as `unverified` search results                                         | With a key: run discovery and review which listings are marked `verified`                                                  |
+| M8 migration on the live project (`cjwzzcxmvfhkpirogrsb`): new tables, job type `opportunity.discovery`, run/job sync trigger, specialists made runnable                                                                                    | No `DATABASE_URL`; verified on Postgres 17 locally (embedded) and Postgres 16 in CI (applied twice)                                                                                                     | With `DATABASE_URL`: `pnpm db:migrate` (M1–M8 in order)                                                                    |
+| Worker on Rumpty running an `opportunity.discovery` job end to end (lease 300 s, 240 s discovery timeout)                                                                                                                                   | No deployed worker with a database and keys; covered by DB integration tests with fake providers and a local `--once` / poll smoke of the production bundle                                             | After the migration is applied and keys are set                                                                            |
+| Signed-in render smoke and browser tests of the campaign Opportunities panel (discover, shortlist, dismiss, filters, research notes)                                                                                                        | No headless browser and no live Auth; type-checked and built, every API it calls is covered by route tests                                                                                              | Playwright in CI (M12 at the latest), or with the live project                                                             |
 
 ## Not implemented yet (by milestone)
 
@@ -69,7 +74,14 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   Follow-up (M10) specialist capabilities (recorded as unavailable, never faked); user cancellation of
   a running execution and archive/delete checks for running work (M10); specialist AI calls on the
   usage ledger (when a specialist first needs AI); campaign `lastExecutionAt` (M8).
-- **M8** Opportunity discovery (search providers, Firecrawl), normalization, dedupe, matching.
+- **M8 (done):** discovery behind a search adapter (Serper) and the M4 Firecrawl fetcher,
+  normalisation, per-campaign dedupe, company research notes, rule-based matching, runnable
+  Discovery/Research/Matching specialists, Opportunities panel. Not in M8 by design:
+  **AI-assisted matching** (matching is rule-based only — method `rules`, labelled "Rule-based
+  estimate"; an AI pass must go through `@zuilt/ai`, be rate limited and recorded in
+  `ai_usage_events`); scheduled discovery from `discoveryFrequency` (runs are manual or requested by
+  the agent; scheduling comes with M10); AI-written company research (notes are search results with
+  their URLs, unverified); more search providers; expiring/closing stale listings; applying (M9).
 - **M9** Application drafting and approvals.
 - **M10** OAuth integrations, email, more job types and cancellation on the M7 Postgres queue.
 - **M11** Credit ledger, plans, payments.
@@ -97,6 +109,17 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 - **M5:** campaign create/edit/status/automation endpoints are not rate limited (members only; audited).
 - **M5:** the target-vs-excluded company overlap check is case-insensitive in the API but
   case-sensitive in the database constraint (the API always runs first).
+
+- **M8:** discovery limits (1 open run per campaign, 10 per member per workspace and 30 per workspace
+  per 24 h) and pipeline caps (3 queries, 30 results, 8 page fetches per run) are constants; changing
+  them needs a new migration or code change.
+- **M8:** without `FIRECRAWL_API_KEY` listings come only from search-result snippets and are stored
+  as `unverified`; fields the snippet does not state stay empty (never guessed).
+- **M8:** match scores count only what a listing states; criteria a listing is silent on are listed
+  as unknown and left out of the score, so confidence is at most "medium". Scores are estimates, not
+  guarantees.
+- **M8:** the worker's `--once` smoke mode exits 1 when the database is unreachable; the long-running
+  worker logs `poll failed` and keeps polling.
 
 - **M6:** rate limiting exists only for AI agent turns (in SQL). M4 extraction/portfolio endpoints,
   auth endpoints and other writes are still not rate limited; add limits before public launch.

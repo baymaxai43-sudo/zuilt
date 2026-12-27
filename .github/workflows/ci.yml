@@ -112,8 +112,8 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/campaigns)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/active)" = 403 || { cat web.log; exit 1; }
           # M4: CV Library and profile are gated; identity writes are refused cross-site.
-          # Health reports the latest migration (M6).
-          echo "$body" | grep -q '"migration":"20261228000000"' || { cat web.log; exit 1; }
+          # Health reports the latest migration (M8).
+          echo "$body" | grep -q '"migration":"20261229000000"' || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/cv-library)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/profile)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/cvs/uploads)" = 403 || { cat web.log; exit 1; }
@@ -126,3 +126,6 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/agent/00000000-0000-0000-0000-000000000000)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/activity)" = 307 || { cat web.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{"content":"hi"}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/messages)" = 403 || { cat web.log; exit 1; }
+          # M8: opportunity routes refuse cross-site writes and unauthenticated reads.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities/discover)" = 403 || { cat web.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities)" = 500 || { cat web.log; exit 1; } # Supabase not configured in CI -> CONFIG_ERROR

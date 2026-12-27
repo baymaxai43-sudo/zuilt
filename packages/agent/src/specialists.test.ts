@@ -45,7 +45,14 @@ describe('M7 specialist registry', () => {
 
   it('every runnable specialist has a background runner, and only those (matches the SQL registry)', () => {
     const runnable = SPECIALISTS.filter((s) => s.runnable).map((s) => s.name);
-    expect(runnable).toEqual(['context', 'portfolio', 'cv_intelligence']);
+    expect(runnable).toEqual([
+      'context',
+      'discovery',
+      'research',
+      'portfolio',
+      'cv_intelligence',
+      'matching',
+    ]);
     expect(Object.keys(SPECIALIST_RUNNERS).sort()).toEqual([...runnable].sort());
     expect(SPECIALISTS.filter((s) => !s.runnable).every((s) => s.milestone !== 'M7')).toBe(true);
   });
@@ -105,17 +112,17 @@ describe('M7 task routing', () => {
   });
 
   it('plans queue runnable specialists and mark later-milestone ones unavailable', () => {
-    expect(specialistPlan(['context', 'discovery', 'cv_intelligence'])).toEqual([
+    expect(specialistPlan(['context', 'discovery', 'application'])).toEqual([
       { specialist: 'context', status: 'queued' },
-      { specialist: 'discovery', status: 'unavailable' },
-      { specialist: 'cv_intelligence', status: 'queued' },
+      { specialist: 'discovery', status: 'queued' },
+      { specialist: 'application', status: 'unavailable' },
     ]);
   });
 
   it('tells the model what runs in the background and what it must not claim', () => {
-    const text = workPlanForPrompt(['context', 'discovery', 'matching']);
-    expect(text).toContain('running in the background after this reply: Context');
-    expect(text).toContain('NOT available in this version: Discovery, Matching');
+    const text = workPlanForPrompt(['context', 'discovery', 'application', 'communication']);
+    expect(text).toContain('running in the background after this reply: Context, Discovery');
+    expect(text).toContain('NOT available in this version: Application, Communication');
     expect(workPlanForPrompt(['context'])).toContain('nothing requested is unavailable');
   });
 });

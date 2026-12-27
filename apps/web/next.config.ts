@@ -21,6 +21,7 @@ const nextConfig: NextConfig = {
     '@zuilt/ai',
     '@zuilt/workspaces',
     '@zuilt/identity',
+    '@zuilt/opportunities',
   ],
   // Native-ish Node driver: keep it out of the server bundle.
   serverExternalPackages: ['postgres', 'unpdf'],

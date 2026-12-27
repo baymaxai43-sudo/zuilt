@@ -3,7 +3,7 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M7 done; next: M8 (Opportunity Discovery and Research).**
+> **Status: in development — Milestones M1–M8 done; next: M9 (Application Intelligence and Approvals).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,
@@ -24,7 +24,13 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 > intelligence, Portfolio) on a Postgres-backed job queue that the worker runs in the background with
 > retries and crash recovery, isolates failures per specialist, and shows progress in the chat and in a
 > private Activity page. Specialists that arrive later (discovery, matching, applications, messages,
-> follow-ups) are shown as not available yet — never faked. Later sections arrive in later
+> follow-ups) are shown as not available yet — never faked. M8 adds opportunity discovery: per campaign,
+> ZUILT searches for real job listings (search provider behind an adapter; listing pages read through
+> the SSRF/robots-safe fetcher), stores each with its source URL and retrieval time, detects duplicates,
+> sets aside invalid or unverifiable results, researches companies from public search results and
+> scores each listing against the campaign with a transparent **rule-based estimate** and an
+> explanation. The campaign page has an Opportunities panel (run discovery, shortlist, dismiss).
+> Discovery says "not configured" until `SERPER_API_KEY` is set. Later sections arrive in later
 > milestones (see [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of
 > showing data.
 
@@ -37,7 +43,8 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 | M5 Campaign management                               | Done (live Supabase checks deferred)                                                   |
 | M6 Central agent and context                         | Done (live Supabase / Gemini checks deferred)                                          |
 | M7 Agent orchestration (routing, progress, Activity) | Done (live Supabase / worker checks deferred)                                          |
-| M8 Opportunity discovery and research                | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
+| M8 Opportunity discovery and research                | Done (live search / Firecrawl / worker checks deferred)                                |
+| M9 Application intelligence and approvals            | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
 
 ## Repository layout
 
@@ -55,6 +62,7 @@ packages/
   identity/   Professional facts, CV library + extraction, portfolio (SSRF-safe), storage adapter
   campaigns/  Campaigns, CV selection, campaign context/facts, lifecycle, automation permission
   agent/      Central assistant: conversations, context checks, clarifications, Gemini turns, tools
+  opportunities/ Discovery: search adapter, normalisation, dedupe, company research, rule-based matching
 supabase/
   migrations/ SQL migrations (Supabase CLI layout)
   ci/         Vanilla-Postgres shim for CI only (Supabase roles/auth stubs)

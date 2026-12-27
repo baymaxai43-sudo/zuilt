@@ -10,9 +10,9 @@ import type { AgentTool } from './tools';
  * others. Specialists are internal capabilities: their structured results appear in
  * Activity, their internal reasoning never does.
  *
- * `runnable` must match private.agent_specialist_runnable in the M7 migration: the
- * database decides what is queued, so a client can never queue an unavailable
- * specialist or pretend one ran.
+ * `runnable` must match private.agent_specialist_runnable (latest definition in the M8
+ * migration): the database decides what is queued, so a client can never queue an
+ * unavailable specialist or pretend one ran.
  */
 
 export type SpecialistPermission = 'read' | 'draft_only';
@@ -69,26 +69,27 @@ export const SPECIALISTS: readonly SpecialistDefinition[] = [
     name: 'discovery',
     label: 'Discovery',
     responsibility: 'Finds and validates real opportunities.',
-    inputs: 'Campaign target and preferences.',
-    outputs: 'Source-attributed opportunity candidates.',
+    inputs: 'The campaign target, preferences, skills and excluded companies.',
+    outputs:
+      'Source-attributed, deduplicated opportunities with a match estimate; invalid listings set aside with a reason.',
     permission: 'read',
     toolAccess: [],
     failureHandling: ISOLATED,
     contextBoundary: 'One campaign.',
-    runnable: false,
+    runnable: true,
     milestone: 'M8',
   },
   {
     name: 'research',
     label: 'Research',
     responsibility: 'Investigates companies and clients.',
-    inputs: 'A validated opportunity or company.',
-    outputs: 'Source-attributed research notes.',
+    inputs: 'The companies behind the campaign’s opportunities and its target companies.',
+    outputs: 'Source-attributed, unverified research notes per company.',
     permission: 'read',
     toolAccess: [],
     failureHandling: ISOLATED,
     contextBoundary: 'One campaign.',
-    runnable: false,
+    runnable: true,
     milestone: 'M8',
   },
   {
@@ -122,13 +123,14 @@ export const SPECIALISTS: readonly SpecialistDefinition[] = [
     name: 'matching',
     label: 'Matching',
     responsibility: 'Evaluates opportunity suitability against a campaign and CV.',
-    inputs: 'A source-backed opportunity plus campaign context.',
-    outputs: 'Explainable fit and gaps.',
+    inputs: 'The campaign’s stored opportunities plus its targets, CVs and confirmed facts.',
+    outputs:
+      'A rule-based estimate per opportunity: why it fits, satisfied and missing requirements, weaknesses.',
     permission: 'read',
     toolAccess: [],
     failureHandling: ISOLATED,
     contextBoundary: 'One campaign.',
-    runnable: false,
+    runnable: true,
     milestone: 'M8',
   },
   {

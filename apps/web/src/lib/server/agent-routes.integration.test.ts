@@ -310,9 +310,9 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
       execution.steps.map((s: { specialist: string; status: string }) => [s.specialist, s.status]),
     ).toEqual([
       ['context', 'queued'],
-      ['discovery', 'unavailable'],
+      ['discovery', 'queued'],
       ['cv_intelligence', 'queued'],
-      ['matching', 'unavailable'],
+      ['matching', 'queued'],
     ]);
 
     const mine = await owner.browser.call(routes.listAgentExecutions, { params: w });

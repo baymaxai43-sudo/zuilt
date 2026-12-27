@@ -81,7 +81,8 @@ Example (development, no database configured):
       "supabase": false,
       "supabaseServiceRole": false,
       "ai": false,
-      "portfolioFetch": false
+      "portfolioFetch": false,
+      "opportunitySearch": false
     }
   },
   "requestId": "req_..."
@@ -417,8 +418,9 @@ active|paused|archived, statusChangedAt, archivedAt, executionSettings: { discov
 manual|daily|weekly }, automation: { mode: approval_required|limited|full, dailyCap,
 allowedActions: (send_email|submit_application|send_message|send_followup)[], allowedDestinations:
 host[], setBy, setAt }, createdBy, createdAt, updatedAt, cvs: CampaignCv[], primaryCv: CampaignCv |
-null, progress: { opportunitiesDiscovered: null, applicationsPrepared: null, lastExecutionAt: null }
-(null = not tracked until M7–M9, never a fabricated 0), counts: { context, facts }, permissions: {
+null, progress: { opportunitiesDiscovered: number, applicationsPrepared: null, lastExecutionAt: string |
+null } (M8: real count of stored opportunities and the latest discovery run's time; applications are
+not tracked until M9 — null, never a fabricated 0), counts: { context, facts }, permissions: {
 canEdit, canPause, canResume, canArchive, canRestore, canDelete, canSetAutomation,
 deleteBlockedReason: "campaign_active"|null } }`. `CampaignCv = { cvId, title, isPrimary,
 currentVersion: { id, versionNumber, originalFilename } | null }` (campaigns use each CV's newest
@@ -567,6 +569,45 @@ campaign and made primary; `profile_fact` → a profile fact (`name`, `headline`
 ConversationDetail` (the question is not asked again in this conversation). Unverified profile
 suggestions from workspace chats are reviewed with the existing
 `POST …/profile/facts/:factId/review`.
+
+## Opportunities (M8)
+
+Verified session, membership first (non-members `404 workspace_not_found`), unknown campaign
+`404 campaign_not_found`, unknown opportunity `404 opportunity_not_found`. Writes are same-origin only
+(cross-site `403`) with strict bodies.
+
+**Types.** `Opportunity = { id, campaignId, title, company | null, companyKey | null, description |
+null, location | null, workArrangement | null, employmentType | null, salaryText | null,
+requiredSkills[], deadline | null, applicationUrl, sourceUrl, sourceHost, sourceProvider, retrievedVia:
+search_result|listing_page, verification: verified|unverified, verificationNote | null, fetchedAt,
+discoveredAt, lastSeenAt, seenCount, sources: [{ url, provider, fetchedAt }], status:
+new|shortlisted|dismissed, match: { score (0–100), method: "rules", explanation, matchedAt } | null }`.
+Fields the source did not state are `null`, never guessed. `explanation = { method: "rules", label:
+"Rule-based estimate", score, recommendation: pursue|consider|skip, confidence: low|medium, summary,
+matches[], satisfied[], missing[], weaknesses[], unknown[], basis: { primaryCv, verifiedFacts },
+disclaimer }`. `DiscoveryRun = { id, campaignId, trigger: manual|agent, status:
+queued|running|completed|failed|not_configured|cancelled, searchProvider, queries[], counts: {
+resultsFound, new, duplicates, invalid, excluded }, invalidReasons: { [reason]: count }, errorReason,
+createdAt, startedAt, finishedAt }`. `CompanyResearch = { companyKey, companyName, notes: [{ title,
+url, snippet }], provider, researchedAt }` (search results with their URLs; unverified).
+
+### `GET /api/workspaces/:workspaceId/campaigns/:campaignId/opportunities`
+
+`?filter=active|dismissed|all` (default `active`; anything else falls back to `active`) →
+`200 { opportunities: Opportunity[], latestRun: DiscoveryRun | null, research: CompanyResearch[] }`.
+Shortlisted first, then by match score, then newest; at most 100.
+
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/opportunities/discover`
+
+Body `{}` → `202 { run: DiscoveryRun }` (status `queued`; the worker runs it). `409
+campaign_not_active`, `409 discovery_in_progress` (one open run per campaign), `429
+discovery_rate_limited` (10 per member per workspace per 24 h) or `429
+workspace_discovery_rate_limited` (30 per workspace per 24 h). Audited. Without a search key the run
+ends `not_configured`.
+
+### `POST /api/workspaces/:workspaceId/opportunities/:opportunityId/status`
+
+Body `{ status: new|shortlisted|dismissed }` → `200 { opportunity: Opportunity }`. Audited.
 
 ### Any other `/api/*`
 

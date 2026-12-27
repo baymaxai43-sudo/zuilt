@@ -22,19 +22,20 @@ pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/
 compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
 Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit                | Responsibility                                                                                                                                                                                                                                                                                | Depends on                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `@zuilt/errors`     | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                                                                                                      | —                                                            |
-| `@zuilt/logger`     | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                                                                                                     | —                                                            |
-| `@zuilt/config`     | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                                                                                             | errors, zod                                                  |
-| `@zuilt/db`         | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                                                                                                      | config, errors, logger, postgres                             |
-| `@zuilt/ai`         | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                                                                                                   | config, errors                                               |
-| `@zuilt/workspaces` | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                                                                                              | db, errors, zod                                              |
-| `@zuilt/identity`   | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                                                                                                            | ai, db, errors, logger, workspaces, unpdf, fflate            |
-| `@zuilt/campaigns`  | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components)                                                                              | db, errors, identity, workspaces, zod                        |
-| `@zuilt/agent`      | M6: central assistant — conversations, context retrieval, rule-based missing-information checks, clarification questions, Gemini turn (tool phase + structured output), output guard (scope, grounding, references), tool registry with the automation gate; client-safe `@zuilt/agent/model` | ai, campaigns, db, errors, identity, logger, workspaces, zod |
-| `@zuilt/web`        | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                                                                                                                                                          | all packages, `@supabase/ssr`                                |
-| `@zuilt/worker`     | Background process: poll loop, job contracts, graceful shutdown                                                                                                                                                                                                                               | config, db, errors, logger                                   |
+| Unit                   | Responsibility                                                                                                                                                                                                                                                                                | Depends on                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `@zuilt/errors`        | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                                                                                                      | —                                                            |
+| `@zuilt/logger`        | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                                                                                                     | —                                                            |
+| `@zuilt/config`        | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                                                                                             | errors, zod                                                  |
+| `@zuilt/db`            | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                                                                                                      | config, errors, logger, postgres                             |
+| `@zuilt/ai`            | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                                                                                                   | config, errors                                               |
+| `@zuilt/workspaces`    | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                                                                                              | db, errors, zod                                              |
+| `@zuilt/identity`      | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                                                                                                            | ai, db, errors, logger, workspaces, unpdf, fflate            |
+| `@zuilt/campaigns`     | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components)                                                                              | db, errors, identity, workspaces, zod                        |
+| `@zuilt/agent`         | M6: central assistant — conversations, context retrieval, rule-based missing-information checks, clarification questions, Gemini turn (tool phase + structured output), output guard (scope, grounding, references), tool registry with the automation gate; client-safe `@zuilt/agent/model` | ai, campaigns, db, errors, identity, logger, workspaces, zod |
+| `@zuilt/opportunities` | M8: search adapter (Serper / unconfigured), listing-page retrieval via the M4 fetcher, normalisation + dedupe keys, rule-based matching with explanations, discovery pipeline, company research, services and the worker handler                                                              | campaigns, db, errors, identity, workspaces, zod             |
+| `@zuilt/web`           | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                                                                                                                                                          | all packages, `@supabase/ssr`                                |
+| `@zuilt/worker`        | Background process: poll loop, job contracts, graceful shutdown                                                                                                                                                                                                                               | config, db, errors, logger                                   |
 
 ## 3. Configuration
 
@@ -54,6 +55,12 @@ Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
   portfolio fetching) are optional: without them those features answer "not configured" (`503`) and
   `/api/health` shows `ai: false` / `portfolioFetch: false`. `FIRECRAWL_API_URL` defaults to
   `https://api.firecrawl.dev`. A `NEXT_PUBLIC_*FIRECRAWL*` variable is rejected like other secrets.
+- M8: `SERPER_API_KEY` (opportunity search) is optional; without it discovery runs end as
+  `not_configured` and `/api/health` shows `opportunitySearch: false`. `SERPER_API_URL` defaults to
+  the provider's search endpoint. Listing pages are read with the M4 Firecrawl fetcher
+  (`FIRECRAWL_API_KEY`); without it listings are kept as unverified search results.
+- `GEMINI_MODEL` is set by the owner in the environment; the code default (`gemini-2.5-flash`) is
+  retired and only applies when the variable is unset.
 - The proxy reads the Supabase variables at runtime through `loadPublicEnv(process.env)`, so they are
   not inlined at build time; one build can be deployed to any environment.
 
@@ -285,6 +292,31 @@ archived|restored|deleted`, `campaign.automation_changed` (from/to + limits), `c
   `campaign.context_added` (via clarification), `campaign.context_suggested|confirmed`,
   `profile.fact_added` (via clarification), `profile.fact_suggested`.
 
+### 7.6 M8 schema (`20261229000000_opportunity_discovery.sql`)
+
+| Table                        | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `opportunity_discovery_runs` | One discovery pass per campaign (`trigger` manual/agent): status (queued, running, completed, failed, not_configured, cancelled), provider, queries, counts (results, new, duplicates, invalid, excluded), invalid reasons. Campaign cards read "last run" from here.                                                                                                                                                          |
+| `opportunities`              | One real listing per campaign: title, company, location, arrangement, type, salary text, skills, deadline, application and source URL, provider, `retrieved_via` (search_result / listing_page), `verification`, fetch time, seen count, triage `status` (new / shortlisted / dismissed) and the latest match (score, method `rules`, explanation). Unique per campaign by canonical URL key and by title+company fingerprint. |
+| `opportunity_sources`        | Every URL an opportunity was seen at (duplicates at another URL attach here).                                                                                                                                                                                                                                                                                                                                                  |
+| `company_research`           | Source-attributed research notes per company and workspace (search results with URLs; unverified).                                                                                                                                                                                                                                                                                                                             |
+
+- RLS: workspace members may `SELECT`; no direct writes for API roles.
+- Member functions (`authenticated`): `request_opportunity_discovery` (campaign must be active; one
+  open run per campaign, 10 per member per workspace and 30 per workspace per 24 h; audited
+  `opportunity.discovery_requested`) and `set_opportunity_status` (audited
+  `opportunity.status_changed`).
+- Worker functions (not granted to API roles), all checked against the job's lease token:
+  `begin_discovery_run`, `record_discovered_opportunity` (dedupe in SQL), `finish_discovery_run`,
+  `abandon_discovery_run`, `record_opportunity_match`, `record_company_research` (audited
+  `opportunity.discovery_finished`, `opportunity.company_researched`).
+- Queue: job type `opportunity.discovery`; trigger `background_jobs_sync_discovery_run` keeps the run
+  status in step with its job (retry → queued, given up → failed, cancelled). Specialists
+  `discovery`, `research`, `matching` become runnable in `private.agent_specialist_runnable`.
+- New reasons: `opportunity_not_found` (ZA404), `discovery_in_progress`, `campaign_not_active`,
+  `lease_lost` (ZA409), `access_revoked` (ZA403), `invalid_opportunity`, `invalid_job` (ZA422),
+  `discovery_rate_limited`, `workspace_discovery_rate_limited` (ZA429).
+
 ## 8. Health
 
 `GET /api/health` = liveness + readiness. The probe runs `select 1` and reads the latest applied
@@ -323,7 +355,8 @@ runs a tool phase and then one structured call. Thought parts are never treated 
 poll loop (`Worker`) over a `JobSource` with bounded concurrency, dispatching to `JobHandler`s by type
 and draining in-flight work on SIGTERM/SIGINT within `WORKER_SHUTDOWN_TIMEOUT_MS`. With `DATABASE_URL`
 set it uses `PostgresJobSource` (M7) on the durable `background_jobs` queue and registers the
-`agent.specialist` handler; without a database it idles on `UnconfiguredJobSource` and says so.
+`agent.specialist` and (M8) `opportunity.discovery` handlers (lease 300 s; discovery bounded by a
+240 s timeout); without a database it idles on `UnconfiguredJobSource` and says so.
 `--once` boots, polls once and exits (CI smoke test). A failure that cannot even be recorded (database
 down) is logged, never thrown; the job's lease expires and it is handed out again.
 
@@ -520,8 +553,9 @@ execution transaction, write the approval/auto-authorisation record (spec §11: 
 payload summary, authorisation incl. "automation:<mode> set by X at T", timestamp, result), and
 decide whether to re-confirm automation set by a user who has since lost owner/admin rights.
 
-**Card counters.** Opportunities (M8), applications prepared (M9) and last execution (M7) are `null`
-and shown as "not tracked yet".
+**Card counters.** From M8, opportunities discovered and last execution come from real discovery
+runs (`null` / "not tracked yet" until a run has happened, never a made-up 0); applications
+prepared stays `null` until M9.
 
 ## 11d. Central agent and context intelligence (M6)
 
@@ -580,7 +614,7 @@ context boundary and the milestone that delivers them. Runnable in M7: **Context
 scope and evaluates requirements), **CV intelligence** (readiness and extraction state of the CVs in
 scope, CV facts confirmed / awaiting review) and **Portfolio** (sources and projects; in a campaign
 only reuse-authorised projects). They analyse the user's real records deterministically — no AI call,
-no fabricated output. Discovery, Research, Matching (M8), Application, Communication (M9) and
+no fabricated output. Discovery, Research and Matching became runnable in M8 (§11f). Application, Communication (M9) and
 Follow-up (M10) are recorded as `unavailable` with plain copy; nothing is queued for them. The SQL
 function `private.agent_specialist_runnable` is the authority on what may be queued, so a client can
 never queue an unavailable specialist or write a result.
@@ -611,8 +645,47 @@ not running). Specialists' internal reasoning is never stored or shown.
 
 **Usage and limits.** M7 specialists make no AI calls; enqueueing is bounded by the M6 AI-turn limits
 (at most three runnable steps per turn). Specialists that call AI in later milestones must use the
-`ai_usage_events` ledger and `begin_ai_call`-style limits. Campaign `lastExecutionAt` stays null until
-M8 discovery produces campaign-level results.
+`ai_usage_events` ledger and `begin_ai_call`-style limits. From M8, campaign `lastExecutionAt` comes from the
+latest discovery run.
+
+## 11f. Opportunity discovery and research (M8)
+
+Code: `packages/opportunities` (`search.ts`, `normalize.ts`, `matching.ts`, `pipeline.ts`,
+`service.ts`, `worker.ts`), runners in `packages/agent/src/specialist-runners.ts`, routes in
+`apps/web/src/lib/server/opportunity-routes.ts`, component `opportunities.tsx` on the campaign page.
+Schema: §7.6.
+
+**Pipeline (spec §8).** Campaign target → up to 3 search queries (≤30 results) through the
+`SearchProvider` adapter (`SerperSearchProvider`; `UnconfiguredSearchProvider` → run
+`not_configured`) → validate the URL (SSRF policy, http(s), looks like a job listing) → read the
+listing page with the M4 Firecrawl fetcher when configured and robots.txt allows (≤8 pages, 1 s gap
+per host) → normalise (only what the source states; missing fields stay null) → dedupe in SQL per
+campaign (canonical URL key, title+company fingerprint; repeats attach as `opportunity_sources`) →
+exclude excluded companies/industries → score → store with provider, source URL, retrieval method
+and time. Invalid or unverifiable results are counted with a reason, never stored or "repaired".
+Listings read only from a search snippet are marked `unverified`.
+
+**Matching (spec §9).** Rule-based only — no AI model is involved in M8. `scoreOpportunity` compares
+the listing with the campaign (role, location, arrangement, type, salary, skills, experience) and the
+user's confirmed skills, and returns a score with an explanation: what matches, listing requirements the user's confirmed
+information covers or misses, weaknesses, criteria the listing does not state (left out of the score,
+never guessed), a recommendation (pursue / consider / skip) and a confidence. Stored as method `rules` and shown as
+"Rule-based estimate" with a disclaimer. AI-assisted matching is deferred (deferred.md).
+
+**Company research.** Search results about up to 5 companies per run (fresh for 14 days), stored as
+source-attributed, unverified notes per workspace.
+
+**Execution.** A manual request (`POST …/opportunities/discover`) queues an `opportunity.discovery`
+job; the agent's Discovery specialist runs the same pipeline inside its step. Both run in the worker
+**as the requesting member** (reads under RLS) and write only under the job lease; a member who lost
+access ends the run with `access_revoked`. Research and Matching specialists re-run research and
+re-score existing opportunities. Discovery makes no AI calls, so nothing goes on the
+`ai_usage_events` ledger in M8; its cost is bounded by the SQL request limits and pipeline caps.
+
+**UI.** The campaign page's Opportunities panel lists active / dismissed / all opportunities
+(shortlisted first, then by score), the latest run with its counts, source links with retrieval
+time, the match explanation, company research notes, and actions to run discovery and shortlist or
+dismiss. Campaign cards show real opportunity counts and the last run.
 
 ## 12. Security baseline (M1)
 
@@ -633,10 +706,11 @@ answers `CONFIG_ERROR` because CI has no Supabase project; M3: settings/section 
 switch refused; M4: `/app/cv-library` and `/app/profile`
 gated, cross-site CV upload refused; M5: health reports migration `20261226000000`, campaign pages
 gated, cross-site campaign creation refused; M6: health reports `20261227000000`, `/app/agent` pages gated,
-cross-site agent message refused). DB integration suites create and drop their own databases on the
+cross-site agent message refused; M7: `/app/activity` gated; M8: health reports `20261229000000`,
+cross-site discovery request refused, opportunity list answers `CONFIG_ERROR` without Supabase). DB integration suites create and drop their own databases on the
 service container.
 
-## 14. Architectural decisions (M1–M7)
+## 14. Architectural decisions (M1–M8)
 
 | Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -672,6 +746,10 @@ service container.
 | M7: one job per specialist step; specialists read as the requester                                  | Failure isolation and the same RLS/scope boundary as the assistant                     | The worker's DB role must be able to `set role authenticated` (true for Supabase `postgres`)    |
 | M7: which specialists are runnable is decided in SQL                                                | Clients cannot queue unavailable work or forge results                                 | Adding a runnable specialist = new migration + runner + test                                    |
 | M7: specialists in M7 are deterministic analyses of the user's records                              | Honest output without an AI key; no fabricated discovery                               | Richer (AI) analysis arrives with the milestones that need it, on the usage ledger              |
+| M8: search behind an adapter (Serper first), pages through the M4 SSRF/robots-safe fetcher          | Swappable providers; one audited network policy for every page we read                 | Without keys discovery says "not configured"; listings from snippets are `unverified`           |
+| M8: dedupe in SQL inside the lease-checked writer                                                   | Holds under concurrent runs and retries                                                | Duplicate counts and extra source URLs are exact per campaign                                   |
+| M8: matching is rule-based and labelled so                                                          | Explainable, works without an AI key, never presents guesses as facts                  | AI-assisted matching later must use `@zuilt/ai` and the usage ledger                            |
+| M8: discovery requests rate limited in SQL                                                          | Each run triggers paid external searches                                               | Limits are migration constants                                                                  |
 
 ## 15. Deployment
 
@@ -690,7 +768,8 @@ pnpm --filter @zuilt/worker build`, start `pnpm --filter @zuilt/worker start`, N
   `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`) it declares `APP_URL`,
   `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, because the shared environment
   validation requires them when `APP_ENV=production` (the worker refuses to boot without them).
-  Until M10 the worker idles (`UnconfiguredJobSource`).
+  M8 adds `SERPER_API_KEY` / `SERPER_API_URL` (also in `render.yaml`). Without `DATABASE_URL` the
+  worker idles (`UnconfiguredJobSource`).
 - **Migrations are a manual step**, never run by CI or by either deployment:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate` from a trusted machine. The runner is
   idempotent (applied versions are skipped).

@@ -36,7 +36,17 @@ import {
   getConversationDetail,
   listAgentExecutions,
 } from './service';
-import { SPECIALIST_RUNNERS, type SpecialistRunner } from './specialist-runners';
+import { listCampaignOpportunities } from '@zuilt/opportunities';
+import {
+  NO_PAGES,
+  simulatedResult,
+  TestOnlySimulatedSearchProvider,
+} from '@zuilt/opportunities/testing';
+import {
+  createSpecialistRunners,
+  SPECIALIST_RUNNERS,
+  type SpecialistRunner,
+} from './specialist-runners';
 
 const baseUrl = process.env.TEST_DATABASE_URL;
 type Actor = { userId: string; email: string };
@@ -201,30 +211,31 @@ describe.skipIf(!baseUrl)('agent orchestration (TEST_DATABASE_URL)', () => {
     const campaign = await newCampaign(owner);
     const { conv, execution, provider } = await ask(
       owner,
-      'Find frontend jobs and match them with my CV',
+      'Find frontend jobs, match them with my CV and write a cover letter',
       campaign.id,
     );
     expect(execution).toMatchObject({
       status: 'queued',
       conversationId: conv.id,
       campaign: { id: campaign.id },
-      objective: 'Find frontend jobs and match them with my CV',
+      objective: 'Find frontend jobs, match them with my CV and write a cover letter',
     });
     expect(execution.steps.map((s) => [s.specialist, s.status])).toEqual([
       ['context', 'queued'],
-      ['discovery', 'unavailable'],
+      ['discovery', 'queued'],
       ['cv_intelligence', 'queued'],
-      ['matching', 'unavailable'],
+      ['matching', 'queued'],
+      ['application', 'unavailable'],
     ]);
     // Unavailable work is said plainly; the model is told not to claim it.
-    expect(execution.steps[1]!.summary).toMatch(/not available yet/);
+    expect(execution.steps[4]!.summary).toMatch(/not available yet/);
     const plan = provider.requests.at(-1)!.messages.find((m) => m.content.startsWith('WORK PLAN'));
-    expect(plan?.content).toMatch(/NOT available in this version: Discovery, Matching/);
+    expect(plan?.content).toMatch(/NOT available in this version: Application/);
 
     const jobs = await sql<{ status: string; idempotency_key: string; workspace_id: string }[]>`
       select j.status, j.idempotency_key, j.workspace_id from public.background_jobs j
       join public.agent_execution_steps s on s.job_id = j.id where s.execution_id = ${execution.id}`;
-    expect(jobs).toHaveLength(2);
+    expect(jobs).toHaveLength(4);
     expect(jobs.every((j) => j.status === 'queued' && j.workspace_id === ws)).toBe(true);
     expect(jobs.every((j) => j.idempotency_key.startsWith('agent.specialist:'))).toBe(true);
 
@@ -470,8 +481,73 @@ describe.skipIf(!baseUrl)('agent orchestration (TEST_DATABASE_URL)', () => {
     });
     // Only runnable specialists get a job; unavailable ones are recorded, never queued.
     const before = await sql`select count(*)::int as n from public.background_jobs`;
-    await record(owner, conv.id, ['context', 'discovery']);
+    await record(owner, conv.id, ['context', 'application']);
     const after = await sql`select count(*)::int as n from public.background_jobs`;
     expect(after[0]!.n - before[0]!.n).toBe(1);
+  });
+
+  it('M8: discovery, research and matching run as specialists on search results', async () => {
+    await sql`update public.opportunity_discovery_runs set created_at = now() - interval '2 days'`;
+    const campaign = await newCampaign(owner);
+    const search = new TestOnlySimulatedSearchProvider((q) =>
+      q.includes('company about')
+        ? [
+            simulatedResult({
+              url: 'https://news.example.org/acme-funding',
+              title: 'Acme raises funding',
+              snippet: 'Acme builds payment tools.',
+            }),
+          ]
+        : [simulatedResult({ url: 'https://jobs.acme.com/1' })],
+    );
+    const runners = createSpecialistRunners({ search, pages: NO_PAGES, limits: { hostGapMs: 0 } });
+    const stepOf = async (executionId: string, name: string) => {
+      const all = await listAgentExecutions(sql, owner, ws, { limit: 20 });
+      return all.find((e) => e.id === executionId)!.steps.find((s) => s.specialist === name)!;
+    };
+
+    await drain(); // nothing left over from earlier tests
+    const found = await ask(owner, 'Find frontend jobs', campaign.id);
+    expect(found.execution.steps.map((s) => s.specialist)).toEqual(['context', 'discovery']);
+    expect((await drain(runners)).outcomes).toEqual(['ok', 'ok']);
+    const discovery = await stepOf(found.execution.id, 'discovery');
+    expect(discovery).toMatchObject({ status: 'completed' });
+    expect(discovery.summary).toMatch(/1 new opportunity/);
+    expect(discovery.summary).toMatch(/search results only/);
+    const list = await listCampaignOpportunities(sql, owner, ws, campaign.id);
+    expect(list.latestRun).toMatchObject({ trigger: 'agent', status: 'completed' });
+    expect(list.opportunities.map((o) => [o.company, o.sourceUrl])).toEqual([
+      ['Acme', 'https://jobs.acme.com/1'],
+    ]);
+    expect(list.opportunities[0]!.match).not.toBeNull();
+
+    const researched = await ask(owner, 'Research the employer', campaign.id);
+    expect(researched.execution.steps.map((s) => s.specialist)).toEqual(['context', 'research']);
+    await drain(runners);
+    expect((await stepOf(researched.execution.id, 'research')).summary).toMatch(
+      /Researched 1 company: Acme/,
+    );
+    const research = (await listCampaignOpportunities(sql, member, ws, campaign.id)).research;
+    expect(research).toMatchObject([
+      {
+        companyKey: 'acme',
+        notes: [{ url: 'https://news.example.org/acme-funding', title: 'Acme raises funding' }],
+      },
+    ]);
+
+    const matched = await ask(owner, 'Which are a good fit for me?', campaign.id);
+    expect(matched.execution.steps.map((s) => s.specialist)).toEqual(['context', 'matching']);
+    await drain(runners);
+    expect((await stepOf(matched.execution.id, 'matching')).summary).toMatch(
+      /Re-scored 1 opportunity/,
+    );
+
+    // Outside a campaign there is no target to search for: said plainly, nothing run.
+    const loose = await ask(owner, 'Find jobs for me');
+    await drain(runners);
+    expect((await stepOf(loose.execution.id, 'discovery')).summary).toMatch(
+      /works inside a campaign/,
+    );
+    expect(search.queries.filter((q) => !q.includes('company about'))).toHaveLength(3);
   });
 });

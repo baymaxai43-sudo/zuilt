@@ -6,13 +6,26 @@
  *
  * Validates env (fails fast) and checks the database. With a database it runs the
  * poll loop on the durable Postgres queue (PostgresJobSource) with the M7 specialist
- * handler; without one it idles on UnconfiguredJobSource and says so.
+ * handler and the M8 discovery handler; without one it idles on UnconfiguredJobSource
+ * and says so. Search (Serper) and listing pages (Firecrawl) report "not configured"
+ * without their keys; nothing is invented.
  */
 import { EnvValidationError, getServerEnv, isDatabaseConfigured } from '@zuilt/config';
 import { checkDatabase, closeSql, getSql, sqlProbe } from '@zuilt/db';
 import { createLogger, isLogLevel } from '@zuilt/logger';
 import { hostname } from 'node:os';
-import { createSpecialistJobHandler, jobFailureReason } from '@zuilt/agent';
+import {
+  createSpecialistJobHandler,
+  createSpecialistRunners,
+  jobFailureReason,
+} from '@zuilt/agent';
+import { FirecrawlAdapter } from '@zuilt/identity';
+import {
+  createDiscoveryJobHandler,
+  createListingPageFetcher,
+  SerperSearchProvider,
+  type OpportunityDeps,
+} from '@zuilt/opportunities';
 import { UnconfiguredJobSource, type JobHandler, type JobSource } from './jobs';
 import { PostgresJobSource } from './postgres-source';
 import { Worker } from './worker';
@@ -52,9 +65,27 @@ async function main(): Promise<number> {
     source = new PostgresJobSource({
       sql,
       workerId: `${hostname()}:${process.pid}`.slice(0, 120),
+      // Discovery opens several pages politely; leases outlast the longest specialist.
+      leaseSeconds: 300,
       reasonFor: jobFailureReason,
     });
-    handlers.push(createSpecialistJobHandler({ sql }));
+    const opportunityDeps: OpportunityDeps = {
+      search: new SerperSearchProvider({ apiKey: env.SERPER_API_KEY, apiUrl: env.SERPER_API_URL }),
+      pages: createListingPageFetcher({
+        adapter: new FirecrawlAdapter({
+          apiKey: env.FIRECRAWL_API_KEY,
+          apiUrl: env.FIRECRAWL_API_URL,
+        }),
+      }),
+    };
+    logger.info('opportunity providers', {
+      search: opportunityDeps.search.isConfigured(),
+      listingPages: opportunityDeps.pages.configured,
+    });
+    handlers.push(
+      createSpecialistJobHandler({ sql, runners: createSpecialistRunners(opportunityDeps) }),
+      createDiscoveryJobHandler({ sql, deps: opportunityDeps }),
+    );
   } else {
     logger.warn('DATABASE_URL is not set; the worker will idle (no job queue configured)');
     source = new UnconfiguredJobSource();
