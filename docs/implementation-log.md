@@ -94,7 +94,8 @@ no invented numbers), `/app/agent`, `/app/agent/[id]` (chat bubbles, sticky comp
 `/app/cv-library`, `/app/profile`, `/app/activity`, `/app/settings`, `/app/invite`,
 `/app/workspaces/new`, `/app/[section]` (coming-soon sections), `/invite/[token]`, 404, error
 boundary. New: `app/app/loading.tsx` (skeleton inside the shell), `app/app/error.tsx` (error inside
-the shell), `app/onboarding/loading.tsx`. Shared components (campaign card, campaigns, CV library,
+the shell). Onboarding deliberately has no `loading.tsx`: its pages redirect, and a loading
+boundary would stream them (200 + client redirect) instead of answering 307. Shared components (campaign card, campaigns, CV library,
 profile editor, opportunities, activity, settings and workspace forms, workspace switcher) moved
 to the tokens and control styles.
 
