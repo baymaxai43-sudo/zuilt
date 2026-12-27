@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { Brand, Card, PageShell } from '@/components/ui';
+import { Badge, Brand, Card, PageShell } from '@/components/ui';
 import { OnboardingCvUpload } from '@/components/onboarding-cv';
 import { SkipCvButton } from '@/components/workspace-forms';
 import { backendData, type IdentityCapabilities } from '@/lib/server/backend';
@@ -26,8 +26,11 @@ export default async function CvStep() {
     <PageShell>
       <Brand />
       <Card>
-        <p className="text-sm font-medium text-muted">Workspace: {viewer.active?.name}</p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight">Add your CV</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Badge tone="brand">Step 2 of 2</Badge>
+          <p className="text-xs font-medium text-muted">Workspace: {viewer.active?.name}</p>
+        </div>
+        <h1 className="mt-3 text-2xl font-bold tracking-tight text-ink">Add your CV</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted">
           ZUILT reads your CV to understand your experience and skills. It is stored privately in
           this workspace, and anything extracted from it stays a suggestion until you review it. You

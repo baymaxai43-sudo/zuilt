@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
 import type { CvVersionView, CvView } from '@zuilt/identity';
 import { api, fieldError, type ApiFailure } from '@/lib/client/api';
-import { Alert, Button, Field } from './ui';
+import { Alert, Button, EmptyState, Field } from './ui';
 
 /**
  * CV Library client UI. The server decides everything (signed URLs, verification,
@@ -73,7 +73,7 @@ export function extractionStatusText(
         tone: 'bg-amber-50 text-amber-800',
       };
     case 'processing':
-      return { text: 'Extracting…', tone: 'bg-indigo-50 text-indigo-700' };
+      return { text: 'Extracting…', tone: 'bg-brand-50 text-brand-700' };
     case 'succeeded':
       return {
         text: `${v.extractedFactCount ?? 0} new suggestion${v.extractedFactCount === 1 ? '' : 's'} extracted`,
@@ -222,7 +222,7 @@ export function CvUploadForm({
             name="file"
             type="file"
             accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-medium"
+            className="rounded-lg border border-line-strong px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-medium"
           />
         </div>
       </div>
@@ -295,7 +295,7 @@ function CvCard({
     );
 
   return (
-    <li className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+    <li className="rounded-card border border-line bg-white p-5 shadow-card sm:p-6">
       {editing ? (
         <form onSubmit={onSave} className="flex flex-col gap-3" noValidate>
           {failure && failure.error.code !== 'VALIDATION_ERROR' ? (
@@ -319,7 +319,7 @@ function CvCard({
               defaultValue={cv.description ?? ''}
               maxLength={2000}
               rows={3}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="rounded-lg border border-line-strong px-3 py-2 text-sm"
             />
           </div>
           <Field
@@ -347,7 +347,7 @@ function CvCard({
                 {cv.targetRoles.map((r) => (
                   <span
                     key={r}
-                    className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
+                    className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700"
                   >
                     {r}
                   </span>
@@ -477,7 +477,7 @@ function CvCard({
           <summary className="cursor-pointer text-sm font-medium text-muted">
             Version history ({cv.versions.length})
           </summary>
-          <ul className="mt-2 divide-y divide-slate-100">
+          <ul className="mt-2 divide-y divide-line">
             {cv.versions.map((v) => {
               const s = extractionStatusText(v, capabilities);
               return (
@@ -511,7 +511,13 @@ export function CvList({
   capabilities: Capabilities;
 }) {
   if (cvs.length === 0) {
-    return <p className="text-sm text-muted">No CVs yet. Upload your first one above.</p>;
+    return (
+      <EmptyState
+        icon="cv"
+        title="No CVs yet"
+        description="Upload your first one above. ZUILT reads it into your professional profile for you to review."
+      />
+    );
   }
   return (
     <ul className="flex flex-col gap-4">

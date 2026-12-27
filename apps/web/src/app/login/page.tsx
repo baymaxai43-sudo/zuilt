@@ -1,7 +1,8 @@
 import type { Metadata, Route } from 'next';
 import { redirect } from 'next/navigation';
 import { LoginForm } from '@/components/auth-forms';
-import { Alert, Brand, Card, NotConfiguredNotice, PageShell } from '@/components/ui';
+import { AuthShell } from '@/components/auth-shell';
+import { Alert, NotConfiguredNotice } from '@/components/ui';
 import { safeNextPath } from '@/lib/auth/redirects';
 import { getViewer } from '@/lib/server/viewer';
 
@@ -24,15 +25,9 @@ export default async function LoginPage({
   const error = typeof params.error === 'string' ? ERRORS[params.error] : undefined;
 
   return (
-    <PageShell>
-      <Brand />
-      <Card>
-        <h1 className="mb-6 text-2xl font-bold tracking-tight">Sign in</h1>
-        <div className="flex flex-col gap-4">
-          {error ? <Alert>{error}</Alert> : null}
-          {viewer.status === 'not_configured' ? <NotConfiguredNotice /> : <LoginForm next={next} />}
-        </div>
-      </Card>
-    </PageShell>
+    <AuthShell title="Welcome back" description="Sign in to pick up where your agent left off.">
+      {error ? <Alert>{error}</Alert> : null}
+      {viewer.status === 'not_configured' ? <NotConfiguredNotice /> : <LoginForm next={next} />}
+    </AuthShell>
   );
 }

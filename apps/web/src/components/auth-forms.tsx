@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { api, fieldError, type ApiFailure } from '@/lib/client/api';
-import { Alert, Button, Field } from './ui';
+import { Alert, Button, Field, Spinner } from './ui';
 
 export function LoginForm({ next }: { next: string }) {
   const router = useRouter();
@@ -52,7 +52,8 @@ export function LoginForm({ next }: { next: string }) {
         required
         error={fieldError(failure, 'password')}
       />
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" size="lg" disabled={pending} className="mt-1">
+        {pending ? <Spinner /> : null}
         {pending ? 'Signing in…' : 'Sign in'}
       </Button>
       <p className="text-center text-sm text-muted">
@@ -148,7 +149,8 @@ export function RegisterForm({ next, email }: { next: string; email?: string | u
         hint="At least 8 characters."
         error={fieldError(failure, 'password')}
       />
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" size="lg" disabled={pending} className="mt-1">
+        {pending ? <Spinner /> : null}
         {pending ? 'Creating account…' : 'Create account'}
       </Button>
       <p className="text-center text-sm text-muted">
@@ -170,6 +172,7 @@ export function SignOutButton() {
   return (
     <Button
       variant="ghost"
+      size="sm"
       disabled={pending}
       onClick={async () => {
         setPending(true);

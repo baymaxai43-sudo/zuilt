@@ -34,10 +34,15 @@ export default async function InvitePeoplePage() {
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-6">
       <div>
-        <Link href="/app" className="text-sm text-muted hover:text-ink">
+        <Link
+          href="/app"
+          className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-ink"
+        >
           ← Overview
         </Link>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight">Invite people to {active.name}</h1>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink sm:text-[1.75rem]">
+          Invite people to {active.name}
+        </h1>
         <p className="mt-1 text-sm text-muted">
           ZUILT creates a private link for the address you enter. Invitation emails are not sent
           automatically yet, so share the link yourself.
@@ -47,11 +52,13 @@ export default async function InvitePeoplePage() {
         <InviteForm workspaceId={active.workspaceId} />
       </Card>
       <Card>
-        <h2 className="text-lg font-semibold">Open invitations</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Open invitations
+        </h2>
         {invitations.length === 0 ? (
           <p className="mt-2 text-sm text-muted">No open invitations.</p>
         ) : (
-          <ul className="mt-4 divide-y divide-slate-200">
+          <ul className="mt-4 divide-y divide-line">
             {invitations.map((inv) => (
               <li key={inv.id} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">

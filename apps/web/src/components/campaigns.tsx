@@ -32,7 +32,7 @@ import { Alert, Button, Field } from './ui';
  */
 
 const inputClass =
-  'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20';
+  'rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15';
 
 const ACTION_LABELS: Record<ExternalActionType, string> = {
   send_email: 'Send emails',
@@ -178,7 +178,7 @@ function AutomationFields({
           <label
             key={m}
             className={`flex gap-3 rounded-xl border p-3 text-sm ${
-              mode === m ? 'border-brand bg-indigo-50/40' : 'border-slate-200'
+              mode === m ? 'border-brand bg-brand-50/40' : 'border-line'
             } ${disabled ? 'opacity-60' : ''}`}
           >
             <input
@@ -213,7 +213,7 @@ function AutomationFields({
         </Alert>
       ) : null}
       {mode === 'limited' ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3">
+        <div className="flex flex-col gap-3 rounded-xl border border-line p-3">
           <p className="text-sm font-medium">ZUILT may do this without asking:</p>
           <Checkboxes
             name="automationActions"
@@ -697,7 +697,7 @@ export function CampaignCvPicker({
   return (
     <div className="flex flex-col gap-3">
       {message ? <Alert tone={message.tone}>{message.text}</Alert> : null}
-      <ul className="divide-y divide-slate-100">
+      <ul className="divide-y divide-line">
         {cvs.map((cv) => {
           const on = selected.includes(cv.id);
           return (
@@ -928,7 +928,7 @@ export function CampaignContextPanel({
       {context.length === 0 ? (
         <p className="text-sm text-muted">No context saved for this campaign yet.</p>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-line">
           {context.map((e) => (
             <ContextRow key={e.id} entry={e} base={base} editable={editable} />
           ))}
@@ -1055,7 +1055,7 @@ export function CampaignFactsPanel({
       {facts.length === 0 ? (
         <p className="text-sm text-muted">No campaign-only information yet.</p>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-line">
           {facts.map((f) => (
             <CampaignFactRow key={f.id} fact={f} base={base} editable={editable} />
           ))}

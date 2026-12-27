@@ -39,10 +39,13 @@ export default async function ConversationPage({ params }: Props) {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Link href={'/app/agent' as Route} className="text-sm font-semibold text-brand">
+        <Link
+          href={'/app/agent' as Route}
+          className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-ink"
+        >
           ← Conversations
         </Link>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink sm:text-[1.75rem]">
           {c.title ?? 'New conversation'}
         </h1>
         <p className="mt-1 text-sm text-muted">

@@ -44,7 +44,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
       <Card>
         {!invitation ? (
           <>
-            <h1 className="text-2xl font-bold tracking-tight">Invitation not found</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">Invitation not found</h1>
             <p className="mt-3 text-sm text-muted">
               This invitation link is not valid. Check that you copied the whole link.
             </p>
@@ -58,7 +58,9 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
                   : 'You are invited'}{' '}
                 to join
               </p>
-              <h1 className="text-2xl font-bold tracking-tight">{invitation.workspaceName}</h1>
+              <h1 className="text-2xl font-bold tracking-tight text-ink">
+                {invitation.workspaceName}
+              </h1>
               <p className="mt-1 text-sm text-muted">
                 as {invitation.role === 'admin' ? 'an admin' : 'a member'} · for {invitation.email}
               </p>
@@ -74,13 +76,13 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
                   href={
                     `/register?next=${encodeURIComponent(here)}&email=${encodeURIComponent(invitation.email)}` as Route
                   }
-                  className="inline-flex flex-1 items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                  className="inline-flex flex-1 items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
                 >
                   Create account
                 </Link>
                 <Link
                   href={`/login?next=${encodeURIComponent(here)}` as Route}
-                  className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-ink hover:bg-slate-50"
+                  className="inline-flex flex-1 items-center justify-center inline-flex h-10 items-center justify-center rounded-control border border-line-strong bg-white px-4 text-sm font-semibold text-ink shadow-card transition-colors hover:bg-slate-50"
                 >
                   Sign in
                 </Link>

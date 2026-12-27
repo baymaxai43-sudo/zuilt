@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import type { AgentExecutionStepView, AgentExecutionView } from '@zuilt/agent';
 import { specialistLabel } from '@zuilt/agent/specialists';
 import { api } from '@/lib/client/api';
-import { Card } from './ui';
+import { ButtonLink, Card, EmptyState } from './ui';
 
 /**
  * Central-assistant activity (M7): the work plans the assistant made for this member and
@@ -59,7 +59,7 @@ export function ExecutionSteps({
   compact?: boolean;
 }) {
   return (
-    <ol className={`flex flex-col ${compact ? 'gap-1' : 'gap-3 border-l border-slate-200 pl-4'}`}>
+    <ol className={`flex flex-col ${compact ? 'gap-1' : 'gap-3 border-l border-line pl-4'}`}>
       {steps.map((step) => (
         <li key={step.id} className="flex gap-2">
           <span
@@ -103,18 +103,16 @@ export function ActivityFeed({
 
   if (executions.length === 0) {
     return (
-      <Card>
-        <h2 className="text-lg font-semibold">No activity yet</h2>
-        <p className="mt-2 text-sm text-muted">
-          When you ask the assistant for something, the work it plans and its progress appear here.
-        </p>
-        <Link
-          href={'/app/agent' as Route}
-          className="mt-4 inline-flex text-sm font-semibold text-brand"
-        >
-          Open the assistant
-        </Link>
-      </Card>
+      <EmptyState
+        icon="activity"
+        title="No activity yet"
+        description="When you ask the assistant for something, the work it plans and its progress appear here."
+        action={
+          <ButtonLink href={'/app/agent' as Route} variant="secondary">
+            Open the assistant
+          </ButtonLink>
+        }
+      />
     );
   }
 

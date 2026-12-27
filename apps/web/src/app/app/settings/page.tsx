@@ -14,7 +14,7 @@ import {
   RenameWorkspaceForm,
   TransferOwnershipForm,
 } from '@/components/settings-forms';
-import { Alert, Card } from '@/components/ui';
+import { Alert, Card, PageHeader } from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
@@ -52,16 +52,19 @@ export default async function WorkspaceSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Workspace settings</h1>
-        <p className="mt-1 text-sm text-muted">
-          <strong className="text-ink">{active.name}</strong> · you are{' '}
-          {active.role === 'member' ? 'a member' : `an ${active.role}`}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Settings"
+        title="Workspace settings"
+        description={
+          <>
+            <strong className="font-semibold text-ink">{active.name}</strong> · you are{' '}
+            {active.role === 'member' ? 'a member' : `an ${active.role}`}
+          </>
+        }
+      />
 
       <Card>
-        <h2 className="text-lg font-semibold">General</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">General</h2>
         {can.canEditSettings ? (
           <div className="mt-4">
             <RenameWorkspaceForm workspaceId={active.workspaceId} currentName={details.name} />
@@ -92,7 +95,7 @@ export default async function WorkspaceSettingsPage() {
       <Card>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold">Members</h2>
+            <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">Members</h2>
             <p className="text-sm text-muted">
               {members.length} {members.length === 1 ? 'person' : 'people'} in this workspace.
             </p>
@@ -100,13 +103,13 @@ export default async function WorkspaceSettingsPage() {
           {can.canInvite ? (
             <Link
               href="/app/invite"
-              className="inline-flex items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-control bg-brand px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700"
             >
               Invite people
             </Link>
           ) : null}
         </div>
-        <ul className="mt-4 divide-y divide-slate-200">
+        <ul className="mt-4 divide-y divide-line">
           {members.map((m) => {
             const isSelf = m.userId === viewer.user.id;
             const assignable =
@@ -153,7 +156,9 @@ export default async function WorkspaceSettingsPage() {
 
       {can.canTransferOwnership ? (
         <Card>
-          <h2 className="text-lg font-semibold">Transfer ownership</h2>
+          <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+            Transfer ownership
+          </h2>
           <p className="mt-1 text-sm text-muted">
             Make another member the owner. You become an admin.
           </p>
@@ -173,7 +178,9 @@ export default async function WorkspaceSettingsPage() {
       ) : null}
 
       <Card>
-        <h2 className="text-lg font-semibold">Leave workspace</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Leave workspace
+        </h2>
         {leaveBlocked ? (
           <Alert tone="info">
             You are the only owner, so you cannot leave yet. Transfer ownership or make another
@@ -189,7 +196,7 @@ export default async function WorkspaceSettingsPage() {
         )}
 
         {can.canDeleteWorkspace ? (
-          <div className="mt-8 border-t border-slate-200 pt-6">
+          <div className="mt-8 border-t border-line pt-6">
             <h2 className="text-lg font-semibold text-red-700">Delete workspace</h2>
             <p className="mb-4 mt-1 text-sm text-muted">
               Permanently deletes {active.name}, its memberships and open invitations for everyone.
