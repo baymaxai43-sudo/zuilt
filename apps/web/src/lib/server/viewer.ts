@@ -1,20 +1,18 @@
 import 'server-only';
 import { cache } from 'react';
 import type { Route } from 'next';
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { ConfigError } from '@zuilt/errors';
-import { getAccountState, type AccountState, type Membership } from '@zuilt/workspaces';
+import type { AccountState, Membership } from '@zuilt/workspaces';
 import { loginPath } from '@/lib/auth/redirects';
 import type { SessionUser } from '@/lib/auth/types';
-import type { CookieAdapter } from '@/lib/http/cookies';
-import { defaultServices } from './services';
-import { ACTIVE_WORKSPACE_COOKIE, resolveActiveWorkspace, toActor } from './session';
+import { backendCall, backendSession, errorFromEnvelope } from './backend';
 
 /**
- * Server Component access to the signed-in user ("viewer"). Every protected page
- * calls one of the require* helpers, so access is checked server-side on each
- * render; the proxy's redirect is only a fast path.
+ * Server Component access to the signed-in user ("viewer"), read from the backend API
+ * (GET /api/me) with the user's access token. Every protected page calls one of the
+ * require* helpers, so access is checked on each render by the API (Supabase token
+ * verification, memberships under RLS); the proxy's redirect is only a fast path.
  */
 
 export type Viewer =
@@ -29,45 +27,42 @@ export type Viewer =
 
 export type SignedInViewer = Extract<Viewer, { status: 'signed_in' }>;
 
-/** Cookie adapter for Server Components: reads work; writes are ignored (the proxy refreshes). */
-async function serverComponentCookies(): Promise<{
-  adapter: CookieAdapter;
-  get: (n: string) => string | undefined;
-}> {
-  const store = await cookies();
-  return {
-    get: (name) => store.get(name)?.value,
-    adapter: {
-      getAll: () => store.getAll().map(({ name, value }) => ({ name, value })),
-      setAll: (list) => {
-        try {
-          for (const c of list)
-            store.set(c.name, c.value, c.options as Parameters<typeof store.set>[2]);
-        } catch {
-          // Server Components cannot set cookies; proxy.ts refreshes the session.
-        }
-      },
-    },
-  };
+/** GET /api/me (see docs/api.md). */
+export interface MeResponse {
+  user: AccountState['user'] & { emailConfirmed: boolean };
+  onboarding: AccountState['onboarding'];
+  memberships: Membership[];
+  activeWorkspaceId: string | null;
+  needsWorkspace: boolean;
+  needsOnboarding: boolean;
 }
 
 export const getViewer = cache(async (): Promise<Viewer> => {
-  const { adapter, get } = await serverComponentCookies();
-  let gateway;
+  let session;
   try {
-    gateway = defaultServices.auth(adapter);
+    session = await backendSession();
   } catch (error) {
     if (error instanceof ConfigError) return { status: 'not_configured' };
     throw error;
   }
-  const user = await gateway.getUser();
-  if (!user) return { status: 'signed_out' };
-  const account = await getAccountState(defaultServices.sql(), toActor(user));
+  if (!session.token) return { status: 'signed_out' };
+  const res = await backendCall<MeResponse>('/api/me', { session });
+  if (!res.ok) {
+    if (res.error.code === 'UNAUTHENTICATED') return { status: 'signed_out' };
+    throw errorFromEnvelope(res);
+  }
+  const me = res.data;
   return {
     status: 'signed_in',
-    user,
-    account,
-    active: resolveActiveWorkspace(account.memberships, get(ACTIVE_WORKSPACE_COOKIE)),
+    user: { id: me.user.id, email: me.user.email, emailConfirmed: me.user.emailConfirmed },
+    account: {
+      user: { id: me.user.id, email: me.user.email, displayName: me.user.displayName },
+      onboarding: me.onboarding,
+      memberships: me.memberships,
+      needsWorkspace: me.needsWorkspace,
+      needsOnboarding: me.needsOnboarding,
+    },
+    active: me.memberships.find((m) => m.workspaceId === me.activeWorkspaceId) ?? null,
   };
 });
 

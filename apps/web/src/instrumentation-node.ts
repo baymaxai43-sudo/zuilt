@@ -1,4 +1,4 @@
-import { EnvValidationError, getServerEnv } from '@zuilt/config';
+import { EnvValidationError, getWebEnv } from '@zuilt/config';
 import { serverLogger } from '@/lib/server/runtime';
 
 /**
@@ -7,8 +7,11 @@ import { serverLogger } from '@/lib/server/runtime';
  */
 export function validateEnvironmentAtBoot(): void {
   try {
-    const env = getServerEnv();
-    serverLogger().info('server starting', { appEnv: env.APP_ENV, aiProvider: env.AI_PROVIDER });
+    const env = getWebEnv();
+    serverLogger().info('server starting', {
+      appEnv: env.APP_ENV,
+      apiOrigin: new URL(env.NEXT_PUBLIC_API_URL).origin,
+    });
   } catch (error) {
     if (error instanceof EnvValidationError) {
       serverLogger().fatal(error.message);

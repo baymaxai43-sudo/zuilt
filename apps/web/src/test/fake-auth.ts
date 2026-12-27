@@ -1,14 +1,11 @@
-import type { Sql } from '@zuilt/db';
-import { insertAuthUser } from '@zuilt/db/testing';
 import { AppError, UnauthenticatedError } from '@zuilt/errors';
 import type { AuthGateway, SessionUser } from '@/lib/auth/types';
 import type { CookieAdapter } from '@/lib/http/cookies';
 
 /**
- * In-memory stand-in for Supabase Auth, for route tests. Sign-up writes to the
- * (shimmed) auth.users table exactly like Supabase does, so the database triggers
- * provision public.users / user_profiles. The "session" is an opaque cookie.
- * Test-only; never imported by application code.
+ * In-memory stand-in for Supabase Auth, for the web app's own route tests (sign-up,
+ * sign-in, sign-out). The "session" is an opaque cookie. No database: the web app has
+ * none. Test-only; never imported by application code.
  */
 
 export const FAKE_SESSION_COOKIE = 'fake_auth_session';
@@ -23,14 +20,11 @@ export class FakeAuth {
   /** Mirrors the Supabase "Confirm email" project setting. */
   requireEmailConfirmation = false;
 
-  constructor(private readonly sql: () => Sql) {}
-
   /** Mark a user's email confirmed (what clicking the Supabase email link does). */
-  async confirm(email: string) {
+  confirm(email: string) {
     const user = this.users.get(email.toLowerCase());
     if (!user) throw new Error(`no fake user ${email}`);
     user.emailConfirmed = true;
-    await this.sql()`update auth.users set email_confirmed_at = now() where id = ${user.id}`;
   }
 
   gateway = (cookies: CookieAdapter): AuthGateway => {
@@ -70,7 +64,7 @@ export class FakeAuth {
           return { user: null, hasSession: false }; // obfuscated, like Supabase
         }
         const confirmed = !this.requireEmailConfirmation;
-        const { id } = await insertAuthUser(this.sql(), { email: key, confirmed });
+        const id = crypto.randomUUID();
         const user: FakeUser = { id, email: key, emailConfirmed: confirmed, password };
         this.users.set(key, user);
         if (confirmed) startSession(user);

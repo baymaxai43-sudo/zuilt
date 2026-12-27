@@ -1,10 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { listCvs } from '@zuilt/identity';
+import type { CvView } from '@zuilt/identity';
 import { CvList, CvUploadForm } from '@/components/cv-library';
 import { Alert, Card } from '@/components/ui';
-import { defaultServices, identityCapabilities } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData, type IdentityCapabilities } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'CV Library' };
@@ -14,8 +13,10 @@ export const dynamic = 'force-dynamic';
 export default async function CvLibraryPage() {
   const viewer = await requireAppViewer('/app/cv-library');
   const { active } = viewer;
-  const capabilities = identityCapabilities(defaultServices.env());
-  const cvs = await listCvs(defaultServices.sql(), toActor(viewer.user), active.workspaceId);
+  const { cvs, capabilities } = await backendData<{
+    cvs: CvView[];
+    capabilities: IdentityCapabilities;
+  }>(`/api/workspaces/${active.workspaceId}/cvs`);
 
   return (
     <div className="flex flex-col gap-6">

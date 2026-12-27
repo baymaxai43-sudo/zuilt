@@ -5,10 +5,11 @@ updated at every milestone. The product requirements live in the ZUILT scope spe
 
 ## 1. Principles
 
-- **Separation of concerns.** Frontend (`apps/web` UI), backend (`apps/web` API routes + `packages/*`
-  services), database (`supabase/migrations`), integrations (adapters behind interfaces, e.g.
-  `packages/ai`) and workers (`apps/worker`) are separate units. Packages never import the web app
-  (enforced by ESLint `no-restricted-imports`).
+- **Separation of concerns.** Frontend (`apps/web` UI on Vercel), backend (the HTTP API in
+  `packages/api` + `packages/*` services, served on Rumpty by `apps/worker`), database
+  (`supabase/migrations`), integrations (adapters behind interfaces, e.g. `packages/ai`) and the job
+  worker (`apps/worker`, same process as the API) are separate units. Packages never import the web
+  app, and the web app never touches the database or provider keys (both enforced by ESLint).
 - **Fail fast, fail safe.** Configuration is validated once at process start. Errors reaching clients
   are typed and generic; details stay in redacted server logs.
 - **Database is the authority.** Authorization is enforced by Postgres Row Level Security plus
@@ -19,36 +20,46 @@ updated at every milestone. The product requirements live in the ZUILT scope spe
 ## 2. Monorepo
 
 pnpm workspaces. Internal packages export TypeScript source (`"exports": "./src/index.ts"`); the web app
-compiles them via `transpilePackages`, the worker bundles them with tsup, tests run them directly with
-Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
+compiles the few it imports (types and pure subpaths) via `transpilePackages`, the backend service
+bundles them with tsup, tests run them directly with Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
 
-| Unit                   | Responsibility                                                                                                                                                                                                                                                                                | Depends on                                                   |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `@zuilt/errors`        | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                                                                                                      | —                                                            |
-| `@zuilt/logger`        | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                                                                                                     | —                                                            |
-| `@zuilt/config`        | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                                                                                             | errors, zod                                                  |
-| `@zuilt/db`            | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                                                                                                      | config, errors, logger, postgres                             |
-| `@zuilt/ai`            | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                                                                                                   | config, errors                                               |
-| `@zuilt/workspaces`    | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                                                                                              | db, errors, zod                                              |
-| `@zuilt/identity`      | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                                                                                                            | ai, db, errors, logger, workspaces, unpdf, fflate            |
-| `@zuilt/campaigns`     | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components)                                                                              | db, errors, identity, workspaces, zod                        |
-| `@zuilt/agent`         | M6: central assistant — conversations, context retrieval, rule-based missing-information checks, clarification questions, Gemini turn (tool phase + structured output), output guard (scope, grounding, references), tool registry with the automation gate; client-safe `@zuilt/agent/model` | ai, campaigns, db, errors, identity, logger, workspaces, zod |
-| `@zuilt/opportunities` | M8: search adapter (Serper / unconfigured), listing-page retrieval via the M4 fetcher, normalisation + dedupe keys, rule-based matching with explanations, discovery pipeline, company research, services and the worker handler                                                              | campaigns, db, errors, identity, workspaces, zod             |
-| `@zuilt/web`           | Next.js App Router UI, `/api/*` routes, Supabase Auth gateway, proxy                                                                                                                                                                                                                          | all packages, `@supabase/ssr`                                |
-| `@zuilt/worker`        | Background process: poll loop, job contracts, graceful shutdown                                                                                                                                                                                                                               | config, db, errors, logger                                   |
+| Unit                   | Responsibility                                                                                                                                                                                                                                                                                | Depends on                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `@zuilt/errors`        | `AppError` hierarchy, error codes → HTTP status, success/error envelopes                                                                                                                                                                                                                      | —                                                               |
+| `@zuilt/logger`        | JSON-lines logger, levels, child bindings, key- and value-based redaction                                                                                                                                                                                                                     | —                                                               |
+| `@zuilt/config`        | zod env schema, `getServerEnv()`, public env, static app metadata                                                                                                                                                                                                                             | errors, zod                                                     |
+| `@zuilt/db`            | Postgres client, readiness probe, migration runner + CLI                                                                                                                                                                                                                                      | config, errors, logger, postgres                                |
+| `@zuilt/ai`            | `AiProvider` interface, `GeminiProvider` (real `generateContent` + structured output), `getAiProvider(env)`                                                                                                                                                                                   | config, errors                                                  |
+| `@zuilt/workspaces`    | Workspaces, memberships, invitations, onboarding state, member management and the role permission matrix (RLS-scoped services), input schemas, invitation tokens                                                                                                                              | db, errors, zod                                                 |
+| `@zuilt/identity`      | M4: professional facts, CV library (files, versions, text extraction), AI structuring + grounding, portfolio (SSRF-safe fetch, robots, Firecrawl), storage adapter                                                                                                                            | ai, db, errors, logger, workspaces, unpdf, fflate               |
+| `@zuilt/campaigns`     | M5: campaigns, CV selection, campaign context and facts, lifecycle and permission rules, automation permission + `campaignRequiresApproval`; pure rules in `@zuilt/campaigns/model` (safe for client components)                                                                              | db, errors, identity, workspaces, zod                           |
+| `@zuilt/agent`         | M6: central assistant — conversations, context retrieval, rule-based missing-information checks, clarification questions, Gemini turn (tool phase + structured output), output guard (scope, grounding, references), tool registry with the automation gate; client-safe `@zuilt/agent/model` | ai, campaigns, db, errors, identity, logger, workspaces, zod    |
+| `@zuilt/opportunities` | M8: search adapter (Serper / unconfigured), listing-page retrieval via the M4 fetcher, normalisation + dedupe keys, rule-based matching with explanations, discovery pipeline, company research, services and the worker handler                                                              | campaigns, db, errors, identity, workspaces, zod                |
+| `@zuilt/api`           | Backend HTTP API: route handlers (Web `Request` → `Response`), path router, CORS, bearer-token auth verified with Supabase, health, `node:http` adapter                                                                                                                                       | all service packages, `@supabase/supabase-js`                   |
+| `@zuilt/web`           | Next.js App Router UI on Vercel; calls the backend API (server components and browser) with the user's access token; sign-up/in/out and the active-workspace cookie; Supabase session proxy. No database                                                                                      | config, errors, logger, types + pure subpaths, `@supabase/ssr`  |
+| `@zuilt/worker`        | The Rumpty backend service: serves `@zuilt/api` on `PORT` and runs the job poll loop (job contracts, graceful shutdown) in one process                                                                                                                                                        | api, agent, config, db, errors, identity, logger, opportunities |
 
 ## 3. Configuration
 
-`packages/config/src/env.ts` defines one zod schema for every process.
+`packages/config/src/env.ts` defines two zod schemas: the **server** schema (`loadServerEnv` /
+`getServerEnv`) for the backend service and scripts, and the **web** schema (`loadWebEnv` /
+`getWebEnv`) for the Next.js app, which only knows `APP_ENV`, `APP_URL`, `LOG_LEVEL`,
+`NEXT_PUBLIC_API_URL` and the two public Supabase values — no database, no provider keys.
 
 - Empty strings are treated as unset (a copied `.env.example` validates).
 - All issues are reported together, by variable name and rule only — values never appear in messages
   or `details`.
-- Production rules: `DATABASE_URL` required, `DATABASE_SSL=disable` refused, `APP_URL` must be https.
+- Production rules (server): `DATABASE_URL` required, `DATABASE_SSL=disable` refused, `APP_URL` must
+  be https, `CORS_ALLOWED_ORIGINS` required and https. Production rules (web): `NEXT_PUBLIC_API_URL`
+  and `APP_URL` must be https, `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` required.
+- `CORS_ALLOWED_ORIGINS` is a comma-separated list of exact origins (scheme + host + optional port;
+  no path, no trailing slash, no wildcard). Outside production it defaults to
+  `http://localhost:3000`. `PORT` (default 4000) is where the backend API listens.
 - Any `NEXT_PUBLIC_*` variable that looks like a secret (service role, secret, private, password,
   Gemini, API key, database) is rejected, so secrets cannot be shipped in the browser bundle.
-- Web: `src/instrumentation.ts` validates at server boot. Under `next start` an invalid environment
-  logs a `fatal` line and exits with code 1. Worker and migrate CLI do the same.
+- Web: `src/instrumentation.ts` validates the web schema at server boot. Under `next start` an invalid
+  environment logs a `fatal` line and exits with code 1. The backend service and migrate CLI do the
+  same with the server schema.
 - From M2, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are required in production.
   `SUPABASE_SERVICE_ROLE_KEY` stays optional: no code path uses it (M4 storage runs with the user's
   own access token). `GEMINI_API_KEY` (M4 CV/portfolio extraction) and `FIRECRAWL_API_KEY` (M4
@@ -61,37 +72,66 @@ Vitest. TypeScript is `strict` with `noUncheckedIndexedAccess` everywhere.
   (`FIRECRAWL_API_KEY`); without it listings are kept as unverified search results.
 - `GEMINI_MODEL` is set by the owner in the environment; the code default (`gemini-2.5-flash`) is
   retired and only applies when the variable is unset.
-- The proxy reads the Supabase variables at runtime through `loadPublicEnv(process.env)`, so they are
-  not inlined at build time; one build can be deployed to any environment.
+- The proxy reads the Supabase variables at runtime through `loadPublicEnv(process.env)`, and the root
+  layout hands `NEXT_PUBLIC_API_URL` and the public Supabase values to browser code at request time
+  (`<ClientConfig>`), so they are not inlined at build time.
 
 ## 4. API layer
 
-All routes live under `apps/web/src/app/api` and are wrapped by `createApiRoute`
-(`apps/web/src/lib/api/handler.ts`), which:
+**Where it runs.** Every data route lives in `packages/api` (`@zuilt/api`) and is served on Rumpty by
+the backend service (`apps/worker`), not by Next.js. The Vercel web app calls it at
+`NEXT_PUBLIC_API_URL`: browser code through `lib/client/api.ts`, server components through
+`lib/server/backend.ts`. Paths, methods, bodies and envelopes are the ones the Next.js routes served
+before (M1–M8); `router.ts` holds the table (67 routes), a literal segment wins over a `:param`
+(`POST /api/workspaces/active`), unknown paths answer `404 NOT_FOUND`, a known path with another
+method answers `405 METHOD_NOT_ALLOWED` with `Allow`. The `node:http` adapter (`server.ts`) converts
+to Web `Request`/`Response`, caps bodies at 1 MB (413) and drops bodies for `HEAD`.
+
+**Authentication.** The web app keeps the Supabase session in its cookies. Each API call carries the
+session's access token as `Authorization: Bearer <token>` — the browser reads it with
+`createBrowserClient` (Supabase's cookies are readable by design), server components with the
+server client. The API never uses cookies: `auth.ts` verifies the token with `auth.getUser(token)`
+(Supabase Auth server, anon key only, at most once per request); a missing, malformed, expired or
+forged token is `401 UNAUTHENTICATED`, an Auth outage `502` (not exposed), an Auth rate limit `429`.
+The verified token is also what M4 storage calls use, so bucket RLS applies as before. Membership,
+roles, RLS (`withUserContext`), `private.*` checks, audit and the SQL rate limits are unchanged.
+
+**CORS** (`cors.ts`, around the router). Only origins in `CORS_ALLOWED_ORIGINS` (exact match) get
+`Access-Control-Allow-Origin` (with `Vary: Origin` on every response and
+`Access-Control-Expose-Headers: x-request-id, x-zuilt-active-workspace`). A preflight from an allowed
+origin answers `204` (methods `GET, POST, PUT, PATCH, DELETE, OPTIONS`; headers `authorization,
+content-type, x-request-id, x-zuilt-workspace`; max-age 600 s); from any other origin `403` without
+CORS headers. Credentials are never allowed (bearer tokens, no cookies). Requests without `Origin`
+(server components, health checks) pass through.
+
+**Route wrapper.** Every route is wrapped by `createApiRoute` (`packages/api/src/handler.ts`), which:
 
 1. assigns a request id (keeps a well-formed incoming `x-request-id`, else `req_<uuid>`),
 2. runs the handler and wraps its result in `{ ok: true, data, requestId }`,
 3. converts any thrown value with `toErrorEnvelope` → `{ ok: false, error: { code, message, requestId, details? } }`,
-4. logs one structured line per request and sets `cache-control: no-store` and `x-request-id`.
-
-Since M2 the wrapper also:
-
-5. resolves dynamic route params (`ctx.params`) and gives the handler a request-scoped `CookieJar`
-   (`lib/http/cookies.ts`); cookies written by the handler (session, active workspace) are emitted as
-   `Set-Cookie` on success **and** error responses,
-6. refuses cross-site state-changing requests: for non-GET methods the `Origin` must be the request's
-   own origin or `APP_URL`, else `Sec-Fetch-Site` must not be `cross-site` (CSRF defence, together
-   with JSON-only bodies and `SameSite=Lax` cookies).
+4. logs one structured line per request and sets `cache-control: no-store` and `x-request-id`,
+5. resolves route params (`ctx.params`) and gives the handler the caller's active-workspace hint
+   (`ctx.workspace`: the `x-zuilt-workspace` request header; a change is answered as
+   `x-zuilt-active-workspace`, empty = cleared),
+6. refuses state-changing requests from browsers on other origins: for non-GET methods an `Origin`
+   must be the API's own or in `CORS_ALLOWED_ORIGINS`; without `Origin`, `Sec-Fetch-Site` must not be
+   `cross-site` (defence in depth: a bearer token cannot be ridden cross-site anyway).
 
 `readJson(request, schema)` accepts only `application/json` bodies up to 16 KB and validates them with
 zod (`.strict()` schemas reject unknown fields).
 
-Route logic lives in factories (`lib/server/routes.ts`, `createRoutes(services)`); each `route.ts`
-binds a factory to `defaultServices` (`lib/server/services.ts`: logger, env, `sql()`, `auth(cookies)`).
-Tests bind the same factories to an in-memory auth gateway and a throwaway database. Every handler
-gets identity only from `requireUser(gateway)` (verified session) and calls `requireMembership` before
-touching workspace data. Unknown `/api/*` paths return the `NOT_FOUND` envelope (catch-all route).
-Rate limiting will be added as a wrapper option. Contracts are documented in [api.md](api.md).
+Route logic lives in factories (`packages/api/src/routes/*.ts`, `createRoutes(services)`), bound to
+`defaultServices` (`services.ts`: logger, env, `sql()`, `auth(request)`, `identity()`,
+`allowedOrigins()`). Tests bind the same factories to an in-memory auth stand-in (bearer tokens) and a
+throwaway database, and also run the whole app over real HTTP. Every handler gets identity only from
+`requireUser(gateway)` and calls `requireMembership` before touching workspace data.
+
+**What stays in the web app.** Only routes that manage cookies on the web origin: `POST
+/api/auth/register|login|logout` (Supabase session cookies), `POST /api/session/active-workspace`
+(the active-workspace preference cookie), `/auth/callback` and `/auth/confirm` (email links), and
+`/api/health/live`. They keep the cookie wrapper `apps/web/src/lib/api/handler.ts` (same-origin
+check, `CookieJar`). Unknown `/api/*` paths on the web origin answer `404 NOT_FOUND`. Contracts are
+documented in [api.md](api.md).
 
 ## 5. Errors
 
@@ -319,10 +359,13 @@ archived|restored|deleted`, `campaign.automation_changed` (from/to + limits), `c
 
 ## 8. Health
 
-`GET /api/health` = liveness + readiness. The probe runs `select 1` and reads the latest applied
+`GET /health` (and the same report at `GET /api/health`) on the backend service = liveness +
+readiness, with `service: "zuilt-api"`; Rumpty's health check uses `/health`. The probe runs `select 1` and reads the latest applied
 migration, bounded by `HEALTH_DB_TIMEOUT_MS`. Outcomes: `ok` (200), `degraded` when `DATABASE_URL` is
 not set (200), `unhealthy` when the DB is down or times out (503). Error text from the driver is logged
-(redacted), never returned. `GET /api/health/live` never touches the DB.
+(redacted), never returned. Outside production the report includes `configuration` (booleans only,
+including `corsOrigins`). `GET /api/health/live` never touches the DB; the web app serves its own
+`/api/health/live` (it has no database to report on).
 
 ## 9. AI provider abstraction
 
@@ -349,15 +392,17 @@ are grouped into one turn. Tools and `responseSchema` cannot be combined in one 
 runs a tool phase and then one structured call. Thought parts are never treated as answer text.
 `@zuilt/ai/testing` exports `TestOnlyScriptedAiProvider` for tests (never used in app code).
 
-## 10. Worker
+## 10. Backend service (API + worker)
 
-`apps/worker` is a long-running Node process: validates env, checks the DB when configured, then runs a
-poll loop (`Worker`) over a `JobSource` with bounded concurrency, dispatching to `JobHandler`s by type
+`apps/worker` is the one Rumpty service, a long-running Node process: validates env, checks the DB
+when configured, serves the HTTP API (`@zuilt/api`, CORS + router + `/health`) on `PORT` (default
+4000; keep-alive 65 s for the host's load balancer), then runs a poll loop (`Worker`) over a `JobSource` with bounded concurrency, dispatching to `JobHandler`s by type
 and draining in-flight work on SIGTERM/SIGINT within `WORKER_SHUTDOWN_TIMEOUT_MS`. With `DATABASE_URL`
 set it uses `PostgresJobSource` (M7) on the durable `background_jobs` queue and registers the
 `agent.specialist` and (M8) `opportunity.discovery` handlers (lease 300 s; discovery bounded by a
 240 s timeout); without a database it idles on `UnconfiguredJobSource` and says so.
-`--once` boots, polls once and exits (CI smoke test). A failure that cannot even be recorded (database
+On SIGTERM it stops accepting HTTP connections while in-flight jobs drain. `--once` boots, polls once
+and exits without listening (CI smoke test). A failure that cannot even be recorded (database
 down) is logged, never thrown; the job's lease expires and it is handed out again.
 
 **Queue (M7, spec §13).** `background_jobs` lives in Postgres (no extra infrastructure, transactional
@@ -382,8 +427,10 @@ asks for. Only the anon key is used.
   (`getClaims()`), writes refreshed cookies to the request and response, and redirects signed-out
   visitors away from `/app*` and `/onboarding*`. It is a fast path only.
 - **Server-side checks:** `lib/server/viewer.ts` (`getViewer` cached per request, `requireSignedIn`,
-  `requireAppViewer`) is called by every protected page and the `/app` layout; API routes call
-  `requireUser` and `requireMembership`. The database re-checks everything via RLS.
+  `requireAppViewer`) is called by every protected page and the `/app` layout; it reads `GET /api/me`
+  from the backend with the session's access token (signed out when there is no token or the API
+  answers 401). API routes call `requireUser` (bearer token verified with Supabase) and
+  `requireMembership`. The database re-checks everything via RLS.
 - **Email links:** `/auth/callback?code=` (PKCE) and `/auth/confirm?token_hash=&type=` set the session
   and redirect to a sanitised `next` path; failures go to `/login?error=link_invalid`.
 - **Open redirects:** `safeNextPath` accepts only same-site paths (no `//`, `/\`, schemes, control
@@ -398,19 +445,23 @@ asks for. Only the anon key is used.
   single-use (same-user double submit is idempotent). New registrants follow `/invite/<token>` →
   register/sign in with `next` back to the link → accept. Invitation emails are not sent yet (M10);
   the inviter shares the link.
-- **Active workspace:** an httpOnly `zuilt_active_workspace` cookie remembers the last created/joined/
-  switched-to workspace; it is honoured only if the user is still a member (checked under RLS),
-  otherwise the oldest membership is used.
+- **Active workspace:** an httpOnly `zuilt_active_workspace` cookie on the web origin remembers the
+  last created/joined/switched-to workspace. Server components send it to the API as
+  `x-zuilt-workspace`; the API honours it only if the user is still a member (checked under RLS),
+  otherwise the oldest membership is used. The API sets no cookies: when a call changes the active
+  workspace it answers `x-zuilt-active-workspace: <id>` (empty = cleared) and the browser client stores
+  it through the web app's `POST /api/session/active-workspace` before refreshing the page.
 
 ## 11a. Workspace management and app shell (M3)
 
-- **Switching** (`POST /api/workspaces/active`): membership is checked under RLS before the cookie is
-  written; a non-member gets 404 and the cookie is untouched. The client then calls `router.refresh()`
+- **Switching** (`POST /api/workspaces/active`): membership is checked under RLS before the change is
+  reported (`x-zuilt-active-workspace`) and the web app writes its cookie; a non-member gets 404 and
+  the cookie is untouched. The client then calls `router.refresh()`
   so every server component re-renders for the new workspace; no sign-out, and the user stays on the
   same page. The cookie is per browser, so switching in one tab changes the workspace other tabs see
   on their next navigation (documented limitation; URL-scoped workspaces can be added later without
   changing the API).
-- **Leaving / deleting** moves the active cookie to the next remaining membership, or clears it, in
+- **Leaving / deleting** moves the active workspace to the next remaining membership, or clears it, in
   which case `/app` sends the user to `/onboarding/workspace` (spec §3.2: a workspace is required).
 - **App shell** (`components/app-shell.tsx`, client): the workspace switcher sits at the top of the
   navigation (spec §4.1), followed by the spec §4.2 navigation (`lib/navigation.ts`). Desktop/laptop
@@ -430,7 +481,7 @@ asks for. Only the anon key is used.
 
 ## 11b. Professional identity, CV library and portfolio (M4)
 
-Code: `packages/identity` (services and pipeline), `apps/web/src/lib/server/identity-routes.ts`
+Code: `packages/identity` (services and pipeline), `packages/api/src/routes/identity-routes.ts`
 (API), `app/app/cv-library`, `app/app/profile`, `components/cv-library.tsx`,
 `components/profile-editor.tsx`, onboarding CV step. Schema: §7.3.
 
@@ -518,7 +569,7 @@ policies are tested on vanilla Postgres; on Supabase the migration creates the b
 ## 11c. Campaigns (M5)
 
 Code: `packages/campaigns` (`model.ts` rules, `schemas.ts`, `service.ts`, `errors.ts`),
-`apps/web/src/lib/server/campaign-routes.ts`, pages `/app/campaigns`, `/app/campaigns/new`,
+`packages/api/src/routes/campaign-routes.ts`, pages `/app/campaigns`, `/app/campaigns/new`,
 `/app/campaigns/[campaignId]`, components `campaign-card.tsx`, `campaigns.tsx`. Schema: §7.4.
 
 **Independence (spec §3.4).** Every campaign row carries its own target, preferences, settings, CV
@@ -560,7 +611,7 @@ prepared stays `null` until M9.
 ## 11d. Central agent and context intelligence (M6)
 
 Code: `packages/agent` (`context.ts`, `assessment.ts`, `output.ts`, `prompt.ts`, `tools.ts`,
-`engine.ts`, `service.ts`), `apps/web/src/lib/server/agent-routes.ts`, pages `/app/agent`,
+`engine.ts`, `service.ts`), `packages/api/src/routes/agent-routes.ts`, pages `/app/agent`,
 `/app/agent/[conversationId]`, component `agent.tsx`. Schema: §7.5.
 
 **Scopes.** A conversation is either a workspace conversation (professional identity scope) or a
@@ -652,7 +703,7 @@ latest discovery run.
 
 Code: `packages/opportunities` (`search.ts`, `normalize.ts`, `matching.ts`, `pipeline.ts`,
 `service.ts`, `worker.ts`), runners in `packages/agent/src/specialist-runners.ts`, routes in
-`apps/web/src/lib/server/opportunity-routes.ts`, component `opportunities.tsx` on the campaign page.
+`packages/api/src/routes/opportunity-routes.ts`, component `opportunities.tsx` on the campaign page.
 Schema: §7.6.
 
 **Pipeline (spec §8).** Campaign target → up to 3 search queries (≤30 results) through the
@@ -700,76 +751,80 @@ dismiss. Campaign cards show real opportunity counts and the last run.
 
 `.github/workflows/ci.yml` (push to `main`, all pull requests): install (frozen lockfile) → secret scan
 → format check → lint → typecheck → migrations against a Postgres 16 service container (applied, then
-re-run to prove idempotency) → tests including DB integration tests → build → worker smoke (`--once`)
-→ web smoke (`next start`, `/api/health` must report `ok`; M2: `/login` 200, `/app` redirects, `/api/me`
-answers `CONFIG_ERROR` because CI has no Supabase project; M3: settings/section pages gated, cross-site
-switch refused; M4: `/app/cv-library` and `/app/profile`
-gated, cross-site CV upload refused; M5: health reports migration `20261226000000`, campaign pages
-gated, cross-site campaign creation refused; M6: health reports `20261227000000`, `/app/agent` pages gated,
-cross-site agent message refused; M7: `/app/activity` gated; M8: health reports `20261229000000`,
-cross-site discovery request refused, opportunity list answers `CONFIG_ERROR` without Supabase). DB integration suites create and drop their own databases on the
-service container.
+re-run to prove idempotency) → tests including DB integration tests → build → backend smoke
+(`--once`) → backend production bundle (`pnpm deploy --prod` + the tsup bundle, as the Dockerfile
+builds it, `--once`) → backend API smoke (`/health` and `/api/health` report `ok` and migration
+`20261229000000`; CORS preflight `204` for the web origin, `403` for others; protected routes answer
+`CONFIG_ERROR` because CI has no Supabase project; cross-site writes to M3–M8 routes `403`; `404` and
+`405` envelopes) → web smoke (`next start` **without** `DATABASE_URL`, `NEXT_PUBLIC_API_URL` pointing at
+the backend: `/login` and `/register` 200, every `/app*` and onboarding page redirects, `/invite/<token>`
+renders "Invitation not found" read through the API, `/api/me` is `404` on the web origin, cross-site
+writes to the web's own cookie routes `403`). DB integration suites create and drop their own databases
+on the service container.
 
 ## 14. Architectural decisions (M1–M8)
 
-| Decision                                                                                            | Why                                                                                    | Impact                                                                                          |
-| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Next.js route handlers as the backend for now, services in packages                                 | Spec §17 allows it; keeps one deployable early                                         | Services are framework-free, so a dedicated backend can be extracted later without rewrites     |
-| Own migration runner compatible with Supabase CLI history table                                     | CI can migrate a plain Postgres container without Docker-in-Docker or the Supabase CLI | Both tools can be used against the same database                                                |
-| Postgres-backed durable queue planned (M10)                                                         | Transactional with app data, no extra infra                                            | Revisit if throughput needs exceed Postgres                                                     |
-| Zero-dependency logger instead of pino                                                              | Small surface, redaction fully under test, runs in Next and worker alike               | Swappable behind the `Logger` interface                                                         |
-| M2: user data via direct Postgres under `SET LOCAL ROLE authenticated` + JWT claims (not PostgREST) | Same RLS as Supabase's Data API; multi-statement transactions; testable on CI Postgres | Connecting role must be able to `SET ROLE authenticated`; verify on the live project (deferred) |
-| M2: supabase-js only for Auth; service-role key unused                                              | Least privilege: nothing in M2 needs to bypass RLS                                     | Key stays optional until a milestone needs admin operations                                     |
-| M2: all writes to workspaces/members/invitations/audit via `private.*` functions                    | One audited, role-checked write path; no client-writable tenancy tables                | M3 member management adds functions the same way                                                |
-| M2: invitations bound to a confirmed email, token hash only                                         | A leaked link alone cannot add an unknown account; a DB leak reveals no usable tokens  | Invitee must sign in with the invited address                                                   |
-| M2: Next 16 `proxy.ts` for session refresh, checks repeated server-side                             | Proxy is optimisation only; pages, layouts and API routes enforce access themselves    | No security dependency on proxy matchers                                                        |
-| M3: active workspace stays a membership-checked cookie (not a URL segment)                          | Keeps M2's contract; switching needs no route changes; every read re-checks membership | One active workspace per browser, not per tab                                                   |
-| M3: last-owner rule enforced three times: function check, workspace row lock, deferred trigger      | Business rule must hold under concurrency and for privileged writes                    | Account deletion of a last owner is allowed and leaves the workspace ownerless (deferred.md)    |
-| M3: admins manage admins and members; only owners manage owners; co-owners allowed                  | Spec gives roles but no matrix; this is the least-surprising split                     | Matrix documented in §7.2; changing it means a migration plus the permission module             |
-| M4: CV storage calls run with the user's access token, not the service-role key                     | Bucket RLS decides every upload/read/delete; least privilege                           | Needs `getAccessToken()` on the gateway; live signing semantics verified later (deferred.md)    |
-| M4: browser uploads straight to Storage via a signed URL; server verifies the stored bytes after    | No large bodies through the app; the declared type is never trusted                    | Upload is a 3-step flow (start → PUT → complete); pending versions expire after 30 min          |
-| M4: extraction is synchronous in the request for now                                                | No durable queue yet (M10); runs are claimable/stale-safe and transactional            | Long CVs hold a request up to the model timeout; moves to the worker in M10                     |
-| M4: grounding filter after structured output                                                        | Spec: never invent facts; model output is not trusted                                  | Paraphrased descriptions are dropped (only verbatim text is kept); users can add their own      |
-| M4: portfolio suggestions are stored but are not profile data until confirmed                       | A paid fetch/extraction is not lost on reload; consent stays explicit                  | `portfolio_projects.status` and fact verification carry the distinction                         |
-| M4: own SSRF-safe client for robots.txt + Firecrawl for page content (final URL re-checked)         | Firecrawl renders JS pages; our client enforces address policy where we connect        | Firecrawl's own fetches are outside our network; only its reported final URL can be checked     |
-| M5: campaign writes take a jsonb field object with allow-listed keys                                | ~20 optional fields; partial updates without 20 positional parameters                  | Unknown keys and type errors are refused in SQL as `invalid_campaign`                           |
-| M5: campaign facts live in `professional_facts` with `scope = 'campaign'`                           | One fact model (categories, value schemas, verification) for identity and campaigns    | Identity reads/writes must filter scope; enforced in SQL and covered by tests                   |
-| M5: archived campaigns are read-only; delete only when not active; restore returns to paused        | Spec's "execution safety rules" before executions exist                                | M7/M10 extend delete/archive with running-execution checks                                      |
-| M5: automation permission recorded per campaign; enforcement deferred to M9/M10                     | Owner decision; spec §11 allows a clearly defined, safe automation permission          | `campaignRequiresApproval` is the single decision point; full/limited need owner/admin          |
-| M6: conversations private to their owner; clarifications member-visible                             | Chats are personal; answers land in shared campaign/profile records anyway             | Another member's answer satisfies the same campaign question; their chat stays private          |
-| M6: rule-based checks run with or without AI and are labelled as rules                              | Spec §6: never assume; works honestly without a key                                    | AI adds questions/suggestions on top but cannot remove a rule finding or change the save scope  |
-| M6: tool phase then structured call                                                                 | The provider cannot combine tools and `responseSchema` in one request                  | Up to 3 AI calls in a workspace turn, 1 in a campaign turn; all recorded in `ai_usage_events`   |
-| M6: rate limits in SQL on a ledger table                                                            | Works across serverless instances; deleting chats cannot reset it                      | Limits are constants in the migration (change = new migration); mirrored in `AGENT_RATE_LIMITS` |
-| M6: AI suggestions need a verbatim quote from the user's own messages                               | Same grounding rule as M4; prompt injection cannot create facts                        | Paraphrased preferences are dropped; users can still state them or answer questions             |
-| M5: `@zuilt/campaigns/model` subpath for pure rules                                                 | Client components need labels/rules without bundling the DB service                    | Keep `model.ts` free of server imports                                                          |
-| M7: Postgres queue (`background_jobs`) built now, not in M10                                        | Spec requires specialists to run in the background; owner chose a Postgres queue       | M10 adds job types, user cancellation and scheduling on the same table                          |
-| M7: one job per specialist step; specialists read as the requester                                  | Failure isolation and the same RLS/scope boundary as the assistant                     | The worker's DB role must be able to `set role authenticated` (true for Supabase `postgres`)    |
-| M7: which specialists are runnable is decided in SQL                                                | Clients cannot queue unavailable work or forge results                                 | Adding a runnable specialist = new migration + runner + test                                    |
-| M7: specialists in M7 are deterministic analyses of the user's records                              | Honest output without an AI key; no fabricated discovery                               | Richer (AI) analysis arrives with the milestones that need it, on the usage ledger              |
-| M8: search behind an adapter (Serper first), pages through the M4 SSRF/robots-safe fetcher          | Swappable providers; one audited network policy for every page we read                 | Without keys discovery says "not configured"; listings from snippets are `unverified`           |
-| M8: dedupe in SQL inside the lease-checked writer                                                   | Holds under concurrent runs and retries                                                | Duplicate counts and extra source URLs are exact per campaign                                   |
-| M8: matching is rule-based and labelled so                                                          | Explainable, works without an AI key, never presents guesses as facts                  | AI-assisted matching later must use `@zuilt/ai` and the usage ledger                            |
-| M8: discovery requests rate limited in SQL                                                          | Each run triggers paid external searches                                               | Limits are migration constants                                                                  |
+| Decision                                                                                             | Why                                                                                    | Impact                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Next.js route handlers as the backend (M1–M8), services in packages                                  | Spec §17 allows it; kept one deployable early                                          | Services are framework-free, so the backend was extracted without rewrites (next row)                                               |
+| Backend API on Rumpty (`@zuilt/api`), web on Vercel calls it with a bearer token (owner, 2026-12-27) | One server holds the database and provider keys; the web app holds no secrets          | Same paths/contract; CORS allow-list; active workspace synced via a response header                                                 |
+| API and job worker share one Rumpty service                                                          | Simplest hosting: one service, one deploy, one set of secrets                          | Jobs and requests share one event loop; job concurrency is bounded (`WORKER_CONCURRENCY`); split into two services if load needs it |
+| Own migration runner compatible with Supabase CLI history table                                      | CI can migrate a plain Postgres container without Docker-in-Docker or the Supabase CLI | Both tools can be used against the same database                                                                                    |
+| Postgres-backed durable queue planned (M10)                                                          | Transactional with app data, no extra infra                                            | Revisit if throughput needs exceed Postgres                                                                                         |
+| Zero-dependency logger instead of pino                                                               | Small surface, redaction fully under test, runs in Next and worker alike               | Swappable behind the `Logger` interface                                                                                             |
+| M2: user data via direct Postgres under `SET LOCAL ROLE authenticated` + JWT claims (not PostgREST)  | Same RLS as Supabase's Data API; multi-statement transactions; testable on CI Postgres | Connecting role must be able to `SET ROLE authenticated`; verify on the live project (deferred)                                     |
+| M2: supabase-js only for Auth; service-role key unused                                               | Least privilege: nothing in M2 needs to bypass RLS                                     | Key stays optional until a milestone needs admin operations                                                                         |
+| M2: all writes to workspaces/members/invitations/audit via `private.*` functions                     | One audited, role-checked write path; no client-writable tenancy tables                | M3 member management adds functions the same way                                                                                    |
+| M2: invitations bound to a confirmed email, token hash only                                          | A leaked link alone cannot add an unknown account; a DB leak reveals no usable tokens  | Invitee must sign in with the invited address                                                                                       |
+| M2: Next 16 `proxy.ts` for session refresh, checks repeated server-side                              | Proxy is optimisation only; pages, layouts and API routes enforce access themselves    | No security dependency on proxy matchers                                                                                            |
+| M3: active workspace stays a membership-checked cookie (not a URL segment)                           | Keeps M2's contract; switching needs no route changes; every read re-checks membership | One active workspace per browser, not per tab                                                                                       |
+| M3: last-owner rule enforced three times: function check, workspace row lock, deferred trigger       | Business rule must hold under concurrency and for privileged writes                    | Account deletion of a last owner is allowed and leaves the workspace ownerless (deferred.md)                                        |
+| M3: admins manage admins and members; only owners manage owners; co-owners allowed                   | Spec gives roles but no matrix; this is the least-surprising split                     | Matrix documented in §7.2; changing it means a migration plus the permission module                                                 |
+| M4: CV storage calls run with the user's access token, not the service-role key                      | Bucket RLS decides every upload/read/delete; least privilege                           | Needs `getAccessToken()` on the gateway; live signing semantics verified later (deferred.md)                                        |
+| M4: browser uploads straight to Storage via a signed URL; server verifies the stored bytes after     | No large bodies through the app; the declared type is never trusted                    | Upload is a 3-step flow (start → PUT → complete); pending versions expire after 30 min                                              |
+| M4: extraction is synchronous in the request for now                                                 | No durable queue yet (M10); runs are claimable/stale-safe and transactional            | Long CVs hold a request up to the model timeout; moves to the worker in M10                                                         |
+| M4: grounding filter after structured output                                                         | Spec: never invent facts; model output is not trusted                                  | Paraphrased descriptions are dropped (only verbatim text is kept); users can add their own                                          |
+| M4: portfolio suggestions are stored but are not profile data until confirmed                        | A paid fetch/extraction is not lost on reload; consent stays explicit                  | `portfolio_projects.status` and fact verification carry the distinction                                                             |
+| M4: own SSRF-safe client for robots.txt + Firecrawl for page content (final URL re-checked)          | Firecrawl renders JS pages; our client enforces address policy where we connect        | Firecrawl's own fetches are outside our network; only its reported final URL can be checked                                         |
+| M5: campaign writes take a jsonb field object with allow-listed keys                                 | ~20 optional fields; partial updates without 20 positional parameters                  | Unknown keys and type errors are refused in SQL as `invalid_campaign`                                                               |
+| M5: campaign facts live in `professional_facts` with `scope = 'campaign'`                            | One fact model (categories, value schemas, verification) for identity and campaigns    | Identity reads/writes must filter scope; enforced in SQL and covered by tests                                                       |
+| M5: archived campaigns are read-only; delete only when not active; restore returns to paused         | Spec's "execution safety rules" before executions exist                                | M7/M10 extend delete/archive with running-execution checks                                                                          |
+| M5: automation permission recorded per campaign; enforcement deferred to M9/M10                      | Owner decision; spec §11 allows a clearly defined, safe automation permission          | `campaignRequiresApproval` is the single decision point; full/limited need owner/admin                                              |
+| M6: conversations private to their owner; clarifications member-visible                              | Chats are personal; answers land in shared campaign/profile records anyway             | Another member's answer satisfies the same campaign question; their chat stays private                                              |
+| M6: rule-based checks run with or without AI and are labelled as rules                               | Spec §6: never assume; works honestly without a key                                    | AI adds questions/suggestions on top but cannot remove a rule finding or change the save scope                                      |
+| M6: tool phase then structured call                                                                  | The provider cannot combine tools and `responseSchema` in one request                  | Up to 3 AI calls in a workspace turn, 1 in a campaign turn; all recorded in `ai_usage_events`                                       |
+| M6: rate limits in SQL on a ledger table                                                             | Works across serverless instances; deleting chats cannot reset it                      | Limits are constants in the migration (change = new migration); mirrored in `AGENT_RATE_LIMITS`                                     |
+| M6: AI suggestions need a verbatim quote from the user's own messages                                | Same grounding rule as M4; prompt injection cannot create facts                        | Paraphrased preferences are dropped; users can still state them or answer questions                                                 |
+| M5: `@zuilt/campaigns/model` subpath for pure rules                                                  | Client components need labels/rules without bundling the DB service                    | Keep `model.ts` free of server imports                                                                                              |
+| M7: Postgres queue (`background_jobs`) built now, not in M10                                         | Spec requires specialists to run in the background; owner chose a Postgres queue       | M10 adds job types, user cancellation and scheduling on the same table                                                              |
+| M7: one job per specialist step; specialists read as the requester                                   | Failure isolation and the same RLS/scope boundary as the assistant                     | The worker's DB role must be able to `set role authenticated` (true for Supabase `postgres`)                                        |
+| M7: which specialists are runnable is decided in SQL                                                 | Clients cannot queue unavailable work or forge results                                 | Adding a runnable specialist = new migration + runner + test                                                                        |
+| M7: specialists in M7 are deterministic analyses of the user's records                               | Honest output without an AI key; no fabricated discovery                               | Richer (AI) analysis arrives with the milestones that need it, on the usage ledger                                                  |
+| M8: search behind an adapter (Serper first), pages through the M4 SSRF/robots-safe fetcher           | Swappable providers; one audited network policy for every page we read                 | Without keys discovery says "not configured"; listings from snippets are `unverified`                                               |
+| M8: dedupe in SQL inside the lease-checked writer                                                    | Holds under concurrent runs and retries                                                | Duplicate counts and extra source URLs are exact per campaign                                                                       |
+| M8: matching is rule-based and labelled so                                                           | Explainable, works without an AI key, never presents guesses as facts                  | AI-assisted matching later must use `@zuilt/ai` and the usage ledger                                                                |
+| M8: discovery requests rate limited in SQL                                                           | Each run triggers paid external searches                                               | Limits are migration constants                                                                                                      |
 
 ## 15. Deployment
 
-The web app and the worker deploy separately:
+The web app and the backend deploy separately:
 
 - **Web — Vercel.** Project Root Directory `apps/web`, framework preset Next.js; Vercel installs the
-  pnpm workspace from the repository root (frozen lockfile). Set the server variables from
-  `.env.example` in the Vercel project (`APP_ENV=production`, `APP_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
-  `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL`, `DATABASE_SSL=require`, `GEMINI_API_KEY`,
-  `GEMINI_MODEL`, `FIRECRAWL_API_KEY`). Health check: `/api/health`.
-- **Worker — Rumpty.** `render.yaml` (Rumpty's Blueprint file) defines one background worker
-  (`type: worker`) for `apps/worker`: build `corepack enable && pnpm install --frozen-lockfile &&
-pnpm --filter @zuilt/worker build`, start `pnpm --filter @zuilt/worker start`, Node 22.12.0.
-  Secrets are declared `sync: false` (values are entered in Rumpty, never committed). Besides the
-  worker's own variables (`DATABASE_URL`, `DATABASE_SSL=require`, `APP_ENV=production`,
-  `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`) it declares `APP_URL`,
-  `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, because the shared environment
-  validation requires them when `APP_ENV=production` (the worker refuses to boot without them).
-  M8 adds `SERPER_API_KEY` / `SERPER_API_URL` (also in `render.yaml`). Without `DATABASE_URL` the
-  worker idles (`UnconfiguredJobSource`).
+  pnpm workspace from the repository root (frozen lockfile). Variables: `APP_ENV=production`,
+  `APP_URL` (https), `NEXT_PUBLIC_API_URL` (the backend's https URL), `NEXT_PUBLIC_SUPABASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The web app has **no** database or provider keys: `DATABASE_URL`,
+  `DATABASE_SSL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`, `SERPER_API_KEY` (and
+  `SUPABASE_SERVICE_ROLE_KEY`) are not read there and should be removed from the Vercel project.
+  Liveness: `/api/health/live`.
+- **Backend — Rumpty.** One web service for `apps/worker` (the API and the job worker in one
+  process), defined by `render.yaml` (`type: web`, `healthCheckPath: /health`) and buildable with the
+  root `Dockerfile` (node:22-slim, pinned pnpm, production-only dependencies next to the tsup bundle).
+  Variables: `APP_ENV=production`, `APP_URL`, `CORS_ALLOWED_ORIGINS` (the web app's exact https
+  origin(s)), `DATABASE_URL`, `DATABASE_SSL=require`, `NEXT_PUBLIC_SUPABASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY` (token verification and storage as the user), `GEMINI_API_KEY`,
+  `GEMINI_MODEL`, `FIRECRAWL_API_KEY`, `SERPER_API_KEY`; `PORT` is set by Rumpty. Secrets are declared
+  `sync: false` (values are entered in Rumpty, never committed). Without `DATABASE_URL` (development)
+  the API reports `degraded` and the worker idles.
 - **Migrations are a manual step**, never run by CI or by either deployment:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate` from a trusted machine. The runner is
   idempotent (applied versions are skipped).

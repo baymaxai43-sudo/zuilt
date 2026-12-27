@@ -11,7 +11,7 @@ import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CookieJar } from '@/lib/http/cookies';
 import { createSupabaseAuthGateway, fromAuthError, supabaseAuthConfig } from './supabase-gateway';
-import { loadServerEnv } from '@zuilt/config';
+import { loadWebEnv } from '@zuilt/config';
 
 const USER_ID = '6f1c0c8e-1b8a-4c9e-9a51-6c1f2f0e9b11';
 const ANON_KEY = 'test-anon-key-not-a-real-key-000000';
@@ -196,12 +196,12 @@ describe('fromAuthError / supabaseAuthConfig', () => {
   });
 
   it('reports missing configuration as a non-exposed CONFIG_ERROR', () => {
-    expect(() => supabaseAuthConfig(loadServerEnv({}))).toThrow(
+    expect(() => supabaseAuthConfig(loadWebEnv({}))).toThrow(
       expect.objectContaining({ code: 'CONFIG_ERROR', expose: false }),
     );
     expect(
       supabaseAuthConfig(
-        loadServerEnv({
+        loadWebEnv({
           NEXT_PUBLIC_SUPABASE_URL: 'https://project.example.test',
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ANON_KEY,
         }),

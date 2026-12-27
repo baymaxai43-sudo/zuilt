@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import type { AuthError, User } from '@supabase/supabase-js';
 import { AppError, ConfigError, UnauthenticatedError } from '@zuilt/errors';
-import type { ServerEnv } from '@zuilt/config';
+import type { WebEnv } from '@zuilt/config';
 import type { CookieAdapter } from '@/lib/http/cookies';
 import type { AuthGateway, EmailOtpType, SessionUser } from './types';
 
@@ -22,7 +22,9 @@ export interface SupabaseAuthConfig {
   anonKey: string;
 }
 
-export function supabaseAuthConfig(env: ServerEnv): SupabaseAuthConfig {
+export function supabaseAuthConfig(
+  env: Pick<WebEnv, 'NEXT_PUBLIC_SUPABASE_URL' | 'NEXT_PUBLIC_SUPABASE_ANON_KEY'>,
+): SupabaseAuthConfig {
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
     throw new ConfigError(
       'Supabase Auth is not configured: set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.',

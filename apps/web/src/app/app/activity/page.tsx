@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
-import { listAgentExecutions } from '@zuilt/agent';
+import type { AgentExecutionView } from '@zuilt/agent';
 import { ActivityFeed } from '@/components/activity';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Activity' };
@@ -10,10 +9,8 @@ export const dynamic = 'force-dynamic';
 
 export default async function ActivityPage() {
   const viewer = await requireAppViewer('/app/activity');
-  const executions = await listAgentExecutions(
-    defaultServices.sql(),
-    toActor(viewer.user),
-    viewer.active.workspaceId,
+  const { executions } = await backendData<{ executions: AgentExecutionView[] }>(
+    `/api/workspaces/${viewer.active.workspaceId}/agent/executions`,
   );
   return (
     <div className="flex flex-col gap-6">

@@ -1,10 +1,9 @@
 import type { Metadata, Route } from 'next';
 import Link from 'next/link';
-import { listCampaigns, type CampaignFilter } from '@zuilt/campaigns';
+import type { CampaignFilter, CampaignView } from '@zuilt/campaigns';
 import { CampaignCard } from '@/components/campaign-card';
 import { Card } from '@/components/ui';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Campaigns' };
@@ -23,11 +22,8 @@ export default async function CampaignsPage({ searchParams }: Props) {
   const { active } = viewer;
   const { view } = await searchParams;
   const filter: CampaignFilter = view === 'archived' ? 'archived' : 'current';
-  const campaigns = await listCampaigns(
-    defaultServices.sql(),
-    toActor(viewer.user),
-    active.workspaceId,
-    filter,
+  const { campaigns } = await backendData<{ campaigns: CampaignView[] }>(
+    `/api/workspaces/${active.workspaceId}/campaigns?filter=${filter}`,
   );
 
   return (

@@ -2,6 +2,37 @@
 
 Base path: `/api`. All responses are JSON with `cache-control: no-store` and an `x-request-id` header.
 
+## Where the API runs
+
+Since 2026-12-27 the data API is served by the **backend service on Rumpty** (`packages/api`, run by
+`apps/worker`), at the base URL the web app knows as `NEXT_PUBLIC_API_URL` (for example
+`https://api.example.com/api/me`). Paths, methods, bodies and envelopes are unchanged from M1–M8.
+
+The **web app** (Vercel) serves only the routes that manage cookies on its own origin:
+`POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`,
+`POST /api/session/active-workspace`, `GET /auth/callback`, `GET /auth/confirm` and
+`GET /api/health/live`. Any other `/api/*` path on the web origin answers `404 NOT_FOUND`.
+
+### Calling the backend API
+
+- **Authentication:** `Authorization: Bearer <Supabase access token>` (the signed-in session's
+  `access_token`). The API verifies it with Supabase Auth (`auth.getUser(token)`) on every request;
+  missing, malformed, expired or revoked → `401 UNAUTHENTICATED`. The API never reads or sets cookies.
+- **CORS:** browser calls are accepted only from origins listed in `CORS_ALLOWED_ORIGINS` (exact
+  match). Preflight `OPTIONS` from an allowed origin → `204` with
+  `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS`,
+  `Access-Control-Allow-Headers: authorization, content-type, x-request-id, x-zuilt-workspace`,
+  `Access-Control-Max-Age: 600`; from any other origin → `403` without CORS headers. Responses to an
+  allowed origin carry `Access-Control-Allow-Origin: <origin>` and
+  `Access-Control-Expose-Headers: x-request-id, x-zuilt-active-workspace`. Credentials are never
+  allowed. Server-to-server calls (no `Origin`) are not subject to CORS.
+- **Active workspace:** send the web app's preference as `x-zuilt-workspace: <workspaceId>` (only used
+  by `GET /api/me` and `GET /api/workspaces` to pick `activeWorkspaceId`; honoured only for a current
+  membership). Routes that change it (create, switch, accept, leave, delete) answer
+  `x-zuilt-active-workspace: <workspaceId>` (empty value = cleared) instead of setting a cookie.
+- Unknown path → `404 NOT_FOUND`; known path with another method → `405 METHOD_NOT_ALLOWED` and an
+  `Allow` header. Bodies over 1 MB → `413`.
+
 ## Envelope
 
 Success:
@@ -51,9 +82,10 @@ Send `x-request-id` (1–64 chars of `A-Z a-z 0-9 . _ -`) to correlate logs; oth
 
 ## Endpoints
 
-### `GET /api/health`
+### `GET /health` and `GET /api/health` (backend)
 
-Liveness plus database readiness. No authentication.
+Liveness plus database readiness, same report at both paths (Rumpty's health check uses `/health`).
+No authentication.
 
 | Situation                        | HTTP | `data.status` | `data.checks.database`                                                    |
 | -------------------------------- | ---- | ------------- | ------------------------------------------------------------------------- |
@@ -69,9 +101,9 @@ Example (development, no database configured):
   "ok": true,
   "data": {
     "status": "degraded",
-    "service": "zuilt-web",
+    "service": "zuilt-api",
     "version": "0.1.0",
-    "milestone": "M4",
+    "milestone": "M8",
     "environment": "development",
     "time": "2026-12-25T13:52:00.000Z",
     "uptimeSeconds": 6,
@@ -82,7 +114,8 @@ Example (development, no database configured):
       "supabaseServiceRole": false,
       "ai": false,
       "portfolioFetch": false,
-      "opportunitySearch": false
+      "opportunitySearch": false,
+      "corsOrigins": false
     }
   },
   "requestId": "req_..."
@@ -92,18 +125,21 @@ Example (development, no database configured):
 `configuration` (booleans only, never values) is omitted when `APP_ENV=production`. `migration` is the
 latest version in `supabase_migrations.schema_migrations`, or `null` when unreadable.
 
-### `GET /api/health/live`
+### `GET /api/health/live` (backend and web)
 
 Liveness only; never touches the database. Always `200 { "ok": true, "data": { "status": "up" } }`
 while the process serves requests.
 
 ## Authentication and conventions (M2)
 
-- **Session:** Supabase Auth cookies (`sb-<project>-auth-token*`, `SameSite=Lax`), set by
-  `/api/auth/login`, `/api/auth/register` (when no email confirmation is needed) and the email-link
-  handlers. Routes marked **auth** answer `401 UNAUTHENTICATED` without a valid session.
-- **Writes** (`POST`/`PATCH`/`DELETE`) must be same-origin (`Origin` = app origin or `APP_URL`, or
-  `Sec-Fetch-Site` not `cross-site`), else `403 FORBIDDEN`. Bodies must be `application/json`
+- **Session:** Supabase Auth cookies (`sb-<project>-auth-token*`, `SameSite=Lax`) on the web origin,
+  set by `/api/auth/login`, `/api/auth/register` (when no email confirmation is needed) and the
+  email-link handlers. Backend routes marked **auth** answer `401 UNAUTHENTICATED` without a valid
+  bearer token (the session's access token).
+- **Writes** (`POST`/`PUT`/`PATCH`/`DELETE`) from a browser must come from an allowed origin: on the
+  backend `Origin` must be in `CORS_ALLOWED_ORIGINS`; on the web app's own routes `Origin` must be the
+  app origin or `APP_URL`; without `Origin`, `Sec-Fetch-Site` must not be `cross-site`. Else
+  `403 FORBIDDEN`. Bodies must be `application/json`
   (≤ 16 KB), else `400 BAD_REQUEST`. Unknown fields → `400 VALIDATION_ERROR`.
 - **Workspace routes** check membership server-side first. Not a member, unknown id or malformed id →
   `404 NOT_FOUND` (existence is not revealed). Member without the required role → `403 FORBIDDEN`.
@@ -116,20 +152,20 @@ while the process serves requests.
   `user_already_exists` (409), `weak_password` (400), `rate_limited` (429), `link_invalid` (400).
 - `Membership` = `{ workspaceId, name, slug, role: "owner"|"admin"|"member", joinedAt }`.
 
-### `POST /api/auth/register`
+### `POST /api/auth/register` (web)
 
 Body `{ email, password (8–72 chars), displayName? (1–80), next? }`. `201`:
 `{ status: "signed_in" | "confirmation_required", next }`. With email confirmation on (Supabase
 default) no session is created and Supabase emails a link to `/auth/callback?next=<next>`. The answer
 is the same whether or not the address already has an account.
 
-### `POST /api/auth/login`
+### `POST /api/auth/login` (web)
 
 Body `{ email, password, next? }`. `200 { user: { id, email }, next }` and session cookies. `next` is a
 sanitised same-site path (default `/app`). Wrong credentials → `401` (`invalid_credentials`);
 unconfirmed email → `403`.
 
-### `POST /api/auth/logout`
+### `POST /api/auth/logout` (web)
 
 Body `{}`. Ends this browser's session (local scope), clears session and active-workspace cookies.
 `200 { signedOut: true }`, also when already signed out.
@@ -157,7 +193,8 @@ invitedByName }] }`.
 ### `POST /api/workspaces` — auth
 
 Body `{ name }` (whitespace collapsed, 1–80 chars). The caller becomes `owner`; the workspace becomes
-active (httpOnly cookie). `201 { workspace: Membership }`.
+active (`x-zuilt-active-workspace`; the web app stores it in its httpOnly cookie).
+`201 { workspace: Membership }`.
 
 ### `GET /api/workspaces/:workspaceId` — auth, member
 
@@ -170,8 +207,9 @@ re-checked server-side).
 ### `POST /api/workspaces/active` — auth, member
 
 Switch the active workspace. Body `{ workspaceId }`. Membership is checked first; a non-member or
-unknown id → `404` and the cookie is not changed. `200 { workspace: Membership, activeWorkspaceId }`
-and the httpOnly `zuilt_active_workspace` cookie.
+unknown id → `404` and the preference is not changed. `200 { workspace: Membership,
+activeWorkspaceId }` and `x-zuilt-active-workspace: <workspaceId>` (the web app stores it in its
+httpOnly `zuilt_active_workspace` cookie).
 
 ### `PATCH /api/workspaces/:workspaceId` — auth, owner/admin
 
@@ -183,8 +221,8 @@ non-member → `404`. Audited as `workspace.renamed`.
 
 Body `{ confirmName }`, which must equal the current name exactly (else `400
 workspace_name_mismatch`). Deletes the workspace with its memberships and invitations for everyone.
-`200 { deleted: true, activeWorkspaceId }` — the active cookie moves to the caller's next workspace
-or is cleared (`null`). Admin/member → `403`. Audited as `workspace.deleted`.
+`200 { deleted: true, activeWorkspaceId }` — the active workspace moves to the caller's next workspace
+or is cleared (`null`), reported in `x-zuilt-active-workspace`. Admin/member → `403`. Audited as `workspace.deleted`.
 
 ### `GET /api/workspaces/:workspaceId/members` — auth, member
 
@@ -207,8 +245,8 @@ Remove someone else (yourself → `409 cannot_remove_self`; use leave). Admins c
 ### `POST /api/workspaces/:workspaceId/leave` — auth, member
 
 Body `{}`. The last owner → `409 last_owner` (transfer ownership, add an owner, or delete the
-workspace). `200 { left: true, activeWorkspaceId }` — the active cookie moves to the next
-workspace or is cleared. Audited as `workspace.member_left`.
+workspace). `200 { left: true, activeWorkspaceId }` — the active workspace moves to the next
+workspace or is cleared (`x-zuilt-active-workspace`). Audited as `workspace.member_left`.
 
 ### `POST /api/workspaces/:workspaceId/transfer-ownership` — auth, owner
 
@@ -609,19 +647,28 @@ ends `not_configured`.
 
 Body `{ status: new|shortlisted|dismissed }` → `200 { opportunity: Opportunity }`. Audited.
 
+### `POST /api/session/active-workspace` (web)
+
+Body `{ workspaceId: uuid | null }` → `200 { activeWorkspaceId }`. Stores (or clears) the httpOnly
+`zuilt_active_workspace` preference cookie on the web origin after the backend reported a change in
+`x-zuilt-active-workspace`. Same-origin only. It is only a preference: the backend re-checks
+membership on every request.
+
 ### Any other `/api/*`
 
-`404` with error code `NOT_FOUND`.
+`404` with error code `NOT_FOUND` (backend: `405 METHOD_NOT_ALLOWED` + `Allow` for a known path with
+another method).
 
 ## Conventions for new routes
 
-- Add the handler to `createRoutes` (`apps/web/src/lib/server/routes.ts`, or a feature module such as
-  `identity-routes.ts` / `campaign-routes.ts` / `agent-routes.ts` spread into it) and bind it in `route.ts`;
-  it is wrapped by `createApiRoute` (envelope, request id, cookies, same-origin check).
+- Add the handler to `createRoutes` (`packages/api/src/routes/routes.ts`, or a feature module such as
+  `identity-routes.ts` / `campaign-routes.ts` / `agent-routes.ts` spread into it) and add its method +
+  path to `API_ROUTES` in `packages/api/src/router.ts`; it is wrapped by `createApiRoute` (envelope,
+  request id, active-workspace hint, allowed-origin check). Never add data routes to `apps/web`.
 - Get identity with `requireUser`; call `requireMembership(sql, actor, workspaceId, roles?)` before any
   workspace-scoped work; run queries through `withUserContext` so RLS applies.
 - Read bodies with `readJson(request, schema)`.
 - Validate input with zod and throw the `ZodError` (or a `ValidationError`); the wrapper converts it.
 - Throw typed `AppError`s for expected failures; never return ad-hoc error JSON.
-- Keep business logic in packages/services, not in `route.ts`.
+- Keep business logic in packages/services, not in the route handlers.
 - Document every new endpoint here in the same change.

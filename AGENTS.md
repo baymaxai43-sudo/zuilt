@@ -26,8 +26,10 @@ From M7 on, a coding agent builds each milestone and opens the pull request; the
 ## Repository conventions
 
 - pnpm workspaces (`pnpm install --frozen-lockfile`), Node 22, TypeScript `strict`. Business logic
-  lives in `packages/*` (framework-free services); `apps/web` holds routes and UI, `apps/worker` the
-  background process.
+  lives in `packages/*` (framework-free services); `packages/api` holds every data API route (served
+  on Rumpty by `apps/worker`, which also runs the job worker); `apps/web` (Vercel) holds the UI and
+  calls the API with the user's access token — it has **no database access** (lint-enforced), and new
+  data routes never go there.
 - **Database changes only through migrations** in `supabase/migrations/`, named
   `YYYYMMDDHHMMSS_<name>.sql`, timestamped after the latest one. Never edit a merged migration.
 - **Every table has RLS.** API roles get `SELECT` at most — **no direct writes**. Every write goes
@@ -37,7 +39,8 @@ From M7 on, a coding agent builds each milestone and opens the pull request; the
   with `revoke execute on all functions in schema private from public`.
 - Services run queries through `withUserContext` (RLS as the signed-in user) and call
   `requireMembership` first. Map SQL reasons to **typed errors** (`AppError` + a per-package reason
-  table); never return ad-hoc error JSON. API routes use `createApiRoute`, `readJson` with strict zod
+  table); never return ad-hoc error JSON. API routes (`packages/api/src/routes/*`, listed in
+  `API_ROUTES` in `packages/api/src/router.ts`) use `createApiRoute`, `readJson` with strict zod
   schemas, and the success/error envelope.
 - AI goes only through `@zuilt/ai` (`AiProvider`; Gemini is the only provider, no fallback). Every
   AI-calling endpoint must be rate limited per user and workspace and recorded in `ai_usage_events`

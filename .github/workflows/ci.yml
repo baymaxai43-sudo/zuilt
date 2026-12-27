@@ -84,48 +84,86 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Smoke — worker boots and polls once
+      - name: Smoke — backend service boots and polls once
         env:
           DATABASE_URL: ${{ env.CI_DATABASE_URL }}
           DATABASE_SSL: disable
         run: node apps/worker/dist/main.js --once
 
-      - name: Smoke — web starts and /api/health reports ok
+      # The Rumpty image installs only production dependencies next to the tsup bundle;
+      # prove that bundle runs from such a directory (what the Dockerfile builds).
+      - name: Smoke — backend production bundle (prod-only node_modules)
         env:
           DATABASE_URL: ${{ env.CI_DATABASE_URL }}
           DATABASE_SSL: disable
+          NODE_ENV: production
+        run: |
+          pnpm --filter @zuilt/worker deploy --prod --legacy "$RUNNER_TEMP/zuilt-backend"
+          cp -r apps/worker/dist "$RUNNER_TEMP/zuilt-backend/dist"
+          cd "$RUNNER_TEMP/zuilt-backend" && node dist/main.js --once
+          node -e "import('@supabase/supabase-js').then((m) => { if (typeof m.createClient !== 'function') process.exit(1); })"
+
+      - name: Smoke — backend API serves /health, CORS and the API
+        env:
+          DATABASE_URL: ${{ env.CI_DATABASE_URL }}
+          DATABASE_SSL: disable
+          PORT: '4000'
+          CORS_ALLOWED_ORIGINS: http://localhost:3000
+        run: |
+          node apps/worker/dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4000/api/health/live > /dev/null; then break; fi
+            sleep 1
+          done
+          body="$(curl -sS http://localhost:4000/health)"
+          echo "$body"
+          echo "$body" | grep -q '"status":"ok"' || { cat api.log; exit 1; }
+          echo "$body" | grep -q '"service":"zuilt-api"' || { cat api.log; exit 1; }
+          # Health reports the latest migration (M8).
+          echo "$body" | grep -q '"migration":"20261229000000"' || { cat api.log; exit 1; }
+          curl -fsS http://localhost:4000/api/health | grep -q '"status":"ok"' || { cat api.log; exit 1; }
+          # CORS: the web origin's preflight is allowed, any other origin is refused.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS -H 'origin: http://localhost:3000' -H 'access-control-request-method: POST' -H 'access-control-request-headers: authorization,content-type' http://localhost:4000/api/workspaces)" = 204 || { cat api.log; exit 1; }
+          curl -s -D - -o /dev/null -X OPTIONS -H 'origin: http://localhost:3000' -H 'access-control-request-method: POST' http://localhost:4000/api/workspaces | grep -qi '^access-control-allow-origin: http://localhost:3000' || { cat api.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS -H 'origin: https://evil.example' -H 'access-control-request-method: POST' http://localhost:4000/api/workspaces)" = 403 || { cat api.log; exit 1; }
+          # Supabase is not configured in CI: protected routes answer CONFIG_ERROR (500).
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer x' http://localhost:4000/api/me)" = 500 || { cat api.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities)" = 500 || { cat api.log; exit 1; }
+          # Writes from foreign origins are refused before anything else (M3-M8 routes).
+          for path in \
+            /api/workspaces/active \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/cvs/uploads \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/campaigns \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/messages \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities/discover; do
+            test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' "http://localhost:4000$path")" = 403 || { echo "$path"; cat api.log; exit 1; }
+          done
+          # Unknown paths and wrong methods use the error envelope.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/nope)" = 404 || { cat api.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT http://localhost:4000/api/me)" = 405 || { cat api.log; exit 1; }
+
+      # The web app has no database: it runs without DATABASE_URL and reads through the
+      # backend API started in the previous step.
+      - name: Smoke — web starts and reads through the backend API
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4000
         run: |
           pnpm --filter @zuilt/web start --port 3000 > web.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:3000/api/health/live > /dev/null; then break; fi
             sleep 1
           done
-          body="$(curl -sS http://localhost:3000/api/health)"
-          echo "$body"
-          echo "$body" | grep -q '"status":"ok"' || { cat web.log; exit 1; }
           # M2: auth pages render; the signed-in app is gated server-side.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/login)" = 200 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/me)" = 500 || { cat web.log; exit 1; } # Supabase not configured in CI -> CONFIG_ERROR
-          # M3: settings and section pages are gated too; workspace switching is refused cross-site.
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/settings)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/campaigns)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/active)" = 403 || { cat web.log; exit 1; }
-          # M4: CV Library and profile are gated; identity writes are refused cross-site.
-          # Health reports the latest migration (M8).
-          echo "$body" | grep -q '"migration":"20261229000000"' || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/cv-library)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/profile)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/cvs/uploads)" = 403 || { cat web.log; exit 1; }
-          # M5: campaign pages are gated; campaign writes are refused cross-site.
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/campaigns/new)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/campaigns/00000000-0000-0000-0000-000000000000)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns)" = 403 || { cat web.log; exit 1; }
-          # M6: the agent pages are gated; agent writes are refused cross-site.
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/agent)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/agent/00000000-0000-0000-0000-000000000000)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/app/activity)" = 307 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{"content":"hi"}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/messages)" = 403 || { cat web.log; exit 1; }
-          # M8: opportunity routes refuse cross-site writes and unauthenticated reads.
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities/discover)" = 403 || { cat web.log; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities)" = 500 || { cat web.log; exit 1; } # Supabase not configured in CI -> CONFIG_ERROR
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/register)" = 200 || { cat web.log; exit 1; }
+          for page in /app /app/settings /app/campaigns /app/campaigns/new /app/cv-library /app/profile /app/agent /app/activity \
+            /app/campaigns/00000000-0000-0000-0000-000000000000 /app/agent/00000000-0000-0000-0000-000000000000 /onboarding/workspace; do
+            test "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3000$page")" = 307 || { echo "$page"; cat web.log; exit 1; }
+          done
+          # The invitation page reads the preview from the backend API (web -> API -> DB).
+          curl -fsS http://localhost:3000/invite/not-a-real-token | grep -q 'Invitation not found' || { cat web.log; cat api.log; exit 1; }
+          # Data routes are no longer served by the web app.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/me)" = 404 || { cat web.log; exit 1; }
+          # The web app's own cookie routes refuse cross-site writes.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{"workspaceId":null}' http://localhost:3000/api/session/active-workspace)" = 403 || { cat web.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' http://localhost:3000/api/auth/logout)" = 403 || { cat web.log; exit 1; }

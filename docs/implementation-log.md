@@ -14,10 +14,21 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
 | M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)    |
 | M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)   |
+| Backend API on Rumpty (hosting refactor)  | In review                   | draft PR          |
 | M9 Application intelligence and approvals | **Next**                    | —                 |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
+
+**Architecture since 2026-12-27 (owner-approved):** the web app (Vercel, `apps/web`) has **no
+database or provider keys**; every data route lives in `packages/api` and is served on Rumpty by
+`apps/worker` (one process: HTTP API + job worker). The web app calls it at `NEXT_PUBLIC_API_URL` with
+the Supabase access token as `Authorization: Bearer`; CORS is an exact allow-list
+(`CORS_ALLOWED_ORIGINS`). **New API routes go in `packages/api/src/routes/*` and `API_ROUTES`
+(`packages/api/src/router.ts`), never in `apps/web`**; pages read through `lib/server/backend.ts`,
+client components through `lib/client/api.ts` (ESLint blocks value imports of the service packages
+and any import of `@zuilt/db` / `@zuilt/ai` / `@zuilt/api` in `apps/web`). Route tests live next to
+the routes in `packages/api` (bearer-token `FakeAuth`, `TestBrowser`).
 
 **Next step — M9 Application intelligence and approvals** (spec §10, §11, §18 M9). Build on M8's
 stored opportunities (`@zuilt/opportunities`) and the M7 orchestration:
@@ -44,8 +55,64 @@ stored opportunities (`@zuilt/opportunities`) and the M7 orchestration:
 (then `pnpm db:migrate` applies M1–M8, including the `cv-files` bucket and storage policies; until
 M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
 `GEMINI_API_KEY` (and `GEMINI_MODEL` set in the environment — the code default is retired),
-`FIRECRAWL_API_KEY`, `SERPER_API_KEY`, and the Vercel (web) / Rumpty (worker) services. See
+`FIRECRAWL_API_KEY`, `SERPER_API_KEY`, and the Vercel (web) / Rumpty (backend) services: Vercel
+needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
+needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-27 — Backend HTTP API on Rumpty (hosting refactor)
+
+**Built by Hark** on branch `refactor-backend-api-rumpty` (draft PR), from `main` at `dfea7f6`, after
+the owner approved the design (2026-12-27 15:08 WAT). No migration; nothing ran against the live
+project; no host or secret settings were touched.
+
+**Delivered**
+
+- `packages/api` (new, `@zuilt/api`): the M1–M8 route factories moved here from
+  `apps/web/src/lib/server` (logic unchanged except auth/active-workspace plumbing); `router.ts`
+  (the same 67 method + path pairs as the Next.js routes, literal-over-param, `404`/`405`
+  envelopes); `cors.ts` (exact allow-list, `204` preflight, `403` for other origins, no credentials,
+  `Vary: Origin`, exposed `x-request-id` / `x-zuilt-active-workspace`); `auth.ts` (bearer token parsing
+  and `auth.getUser(token)` verification, once per request; `401` / hidden `502` / `429`);
+  `handler.ts` (envelope, request id, allowed-origin check for writes, active-workspace hint);
+  `server.ts` (`node:http` adapter, 1 MB body cap → `413`, keep-alive 65 s); `health.ts`
+  (`service: "zuilt-api"`, at `/health` and `/api/health`).
+- `apps/worker` is now the single Rumpty backend service: serves the API on `PORT` (default 4000)
+  and runs the job loop; `health-server.ts` removed (the API serves `/health` with database +
+  configuration status). `Dockerfile` and `render.yaml` (`type: web`, `healthCheckPath: /health`,
+  service `zuilt-backend`) updated.
+- `@zuilt/config`: web schema (`loadWebEnv` / `getWebEnv`; production requires https
+  `NEXT_PUBLIC_API_URL` and `APP_URL` plus the Supabase URL/anon key; no database or provider keys),
+  `CORS_ALLOWED_ORIGINS` (exact origins, required + https in production, dev default
+  `http://localhost:3000`), `PORT`, `corsOrigins` in `configurationStatus`. `@zuilt/workspaces`
+  exports pure subpaths `./permissions` and `./schemas`.
+- `apps/web`: no direct database access and no `@zuilt/db` / `@zuilt/ai` dependency. Pages read
+  through `lib/server/backend.ts` (access token from the Supabase session cookies, active-workspace
+  cookie as `x-zuilt-workspace`); `getViewer` uses `GET /api/me`; the browser client
+  (`lib/client/api.ts`) sends data calls to `NEXT_PUBLIC_API_URL` with the bearer token and syncs
+  `x-zuilt-active-workspace` into the httpOnly cookie through the new
+  `POST /api/session/active-workspace`. Sign-up/in/out, email links, `/api/health/live` and the
+  session proxy stay in the web app. Runtime client config via `<ClientConfig>` in the root layout.
+  ESLint forbids value imports of service packages in `apps/web`.
+
+**Tests:** route integration suites moved to `packages/api` (bearer tokens instead of cookies); new
+`cors.test.ts`, `auth.test.ts` (incl. real supabase-js against a local fake Auth API),
+`router.test.ts`, `server.test.ts` (real HTTP), `server.integration.test.ts` (HTTP + CORS + bearer +
+Postgres), `api-units.test.ts`; web `lib/client/api.test.ts` and auth-route tests without a database;
+config tests for the web schema and CORS. CI smoke now boots the backend (and its production bundle
+from prod-only `node_modules`), checks `/health`, CORS and cross-site refusals, then starts the web
+app without `DATABASE_URL` and reads an invitation preview through the API.
+
+**Owner actions (names only):** Vercel — set `NEXT_PUBLIC_API_URL`; keep `APP_ENV`, `APP_URL`,
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`; remove `DATABASE_URL`, `DATABASE_SSL`,
+`GEMINI_API_KEY`, `GEMINI_MODEL`, `FIRECRAWL_API_KEY`, `SERPER_API_KEY` (and
+`SUPABASE_SERVICE_ROLE_KEY` if present). Rumpty — run as a web service (HTTP) with `/health`; set
+`CORS_ALLOWED_ORIGINS` and keep `APP_ENV`, `APP_URL`, `DATABASE_URL`, `DATABASE_SSL`,
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`,
+`FIRECRAWL_API_KEY`, `SERPER_API_KEY` (`PORT` is set by Rumpty).
+
+**Deferred:** a live sign-in across Vercel → Rumpty (real Supabase token verification, real CORS
+from the Vercel origin) needs the deployed services and the live project (deferred.md).
 
 ## 2026-12-27 — M8 Opportunity Discovery and Research
 

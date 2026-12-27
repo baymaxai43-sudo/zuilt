@@ -2,11 +2,11 @@ import type { Metadata, Route } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AppError } from '@zuilt/errors';
-import { getCampaignContext } from '@zuilt/campaigns';
+import type { CampaignContextBundle } from '@zuilt/campaigns';
 import { AUTOMATION_MODE_COPY } from '@zuilt/campaigns/model';
-import { listCvs } from '@zuilt/identity';
-import { listCampaignOpportunities } from '@zuilt/opportunities';
-import { uuidParam } from '@zuilt/workspaces';
+import type { CvView } from '@zuilt/identity';
+import type { CampaignOpportunities } from '@zuilt/opportunities';
+import { uuidParam } from '@zuilt/workspaces/schemas';
 import { CampaignStatusBadge, targetLine } from '@/components/campaign-card';
 import {
   CampaignContextPanel,
@@ -18,9 +18,19 @@ import {
 import { CampaignOpportunitiesPanel } from '@/components/opportunities';
 import { CATEGORY_FORMS } from '@/components/profile-editor';
 import { Alert, Card } from '@/components/ui';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
+
+/** GET /api/workspaces/:workspaceId/campaigns/:campaignId (see docs/api.md). */
+interface CampaignDetailResponse {
+  campaign: CampaignContextBundle['campaign'];
+  context: CampaignContextBundle['context'];
+  facts: CampaignContextBundle['campaignFacts'];
+  available: {
+    identityFacts: CampaignContextBundle['identityFacts'];
+    portfolioProjects: CampaignContextBundle['portfolioProjects'];
+  };
+}
 
 export const metadata: Metadata = { title: 'Campaign' };
 export const dynamic = 'force-dynamic';
@@ -33,18 +43,24 @@ export default async function CampaignPage({ params }: Props) {
   if (!parsed.success) notFound();
   const viewer = await requireAppViewer(`/app/campaigns/${parsed.data}`);
   const { active } = viewer;
-  const sql = defaultServices.sql();
-  const actor = toActor(viewer.user);
-  let bundle;
+  const ws = `/api/workspaces/${active.workspaceId}`;
+  let bundle: CampaignContextBundle;
   try {
-    bundle = await getCampaignContext(sql, actor, active.workspaceId, parsed.data);
+    const detail = await backendData<CampaignDetailResponse>(`${ws}/campaigns/${parsed.data}`);
+    bundle = {
+      campaign: detail.campaign,
+      context: detail.context,
+      campaignFacts: detail.facts,
+      identityFacts: detail.available.identityFacts,
+      portfolioProjects: detail.available.portfolioProjects,
+    };
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
     throw error;
   }
-  const [cvs, opportunities] = await Promise.all([
-    listCvs(sql, actor, active.workspaceId),
-    listCampaignOpportunities(sql, actor, active.workspaceId, parsed.data),
+  const [{ cvs }, opportunities] = await Promise.all([
+    backendData<{ cvs: CvView[] }>(`${ws}/cvs`),
+    backendData<CampaignOpportunities>(`${ws}/campaigns/${parsed.data}/opportunities`),
   ]);
   const { campaign: c } = bundle;
 

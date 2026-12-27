@@ -10,7 +10,9 @@ import type { z } from 'zod';
 import { CookieJar } from '@/lib/http/cookies';
 
 /**
- * Typed wrapper for every App Router API route.
+ * Typed wrapper for the web app's own API routes: sign-up, sign-in, sign-out and the
+ * active-workspace preference. They manage cookies on the web origin, so they stay in
+ * Next.js; every data route lives in the backend API on Rumpty (packages/api).
  *
  *  - assigns a request id (honours a well-formed incoming `x-request-id`)
  *  - resolves dynamic route params and gives the handler a request-scoped cookie jar
@@ -19,10 +21,7 @@ import { CookieJar } from '@/lib/http/cookies';
  *  - logs one structured line per request (redacted by @zuilt/logger)
  *  - sets `cache-control: no-store`, `x-request-id` and any cookies the handler wrote
  *
- * Authentication is resolved by the handler through `requireUser` (lib/server/auth.ts)
- * and workspace membership through @zuilt/workspaces `requireMembership`, both
- * server-side, so routes never trust client-supplied identity or workspace access.
- * Rate limiting will plug in here (see docs/deferred.md).
+ * Supabase Auth rate limits sign-up and sign-in itself (surfaced as RATE_LIMITED).
  */
 
 export type RouteParams = Record<string, string | string[] | undefined>;

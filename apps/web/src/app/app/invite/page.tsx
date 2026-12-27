@@ -1,10 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { listOpenInvitations } from '@zuilt/workspaces';
+import type { InvitationSummary } from '@zuilt/workspaces';
 import { Alert, Card } from '@/components/ui';
 import { InviteForm, RevokeInvitationButton } from '@/components/workspace-forms';
-import { defaultServices } from '@/lib/server/services';
-import { toActor } from '@/lib/server/session';
+import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Invite people' };
@@ -28,10 +27,8 @@ export default async function InvitePeoplePage() {
     );
   }
 
-  const invitations = await listOpenInvitations(
-    defaultServices.sql(),
-    toActor(viewer.user),
-    active.workspaceId,
+  const { invitations } = await backendData<{ invitations: InvitationSummary[] }>(
+    `/api/workspaces/${active.workspaceId}/invitations`,
   );
 
   return (
