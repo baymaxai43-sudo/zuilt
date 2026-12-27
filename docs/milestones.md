@@ -4,20 +4,20 @@ Status of every milestone, what each must deliver and how it is judged complete 
 [spec.md](spec.md) §18), plus the owner decisions already made. Keep this file current: the reviewer
 updates statuses when a milestone PR is merged.
 
-| Milestone                                       | Status                                                | PR    | Merge commit                          |
-| ----------------------------------------------- | ----------------------------------------------------- | ----- | ------------------------------------- |
-| M1 — Foundation and Architecture                | Done                                                  | PR #1 | `3590fe0`                             |
-| M2 — Authentication and Workspace Creation      | Done                                                  | PR #2 | `6444ad6`                             |
-| M3 — Workspace Management                       | Done                                                  | PR #3 | `7e6b4e6`                             |
-| M4 — Professional Identity and CV Library       | Done (live Supabase/Gemini/Firecrawl checks deferred) | PR #4 | `80993d3`                             |
-| M5 — Campaign Management                        | Done (live Supabase checks deferred)                  | PR #5 | `e39fcf7`                             |
-| M6 — Central Agent and Context Intelligence     | Done (live Supabase/Gemini checks deferred)           | PR #6 | squash merge of PR #6 (see `git log`) |
-| M7 — Agent Orchestration                        | Done (live Supabase/worker checks deferred)           | PR #9 | squash merge of PR #9 (see `git log`) |
-| M8 — Opportunity Discovery and Research         | Next                                                  | —     | —                                     |
-| M9 — Application Intelligence and Approvals     | Not started                                           | —     | —                                     |
-| M10 — Integrations and Durable Execution        | Not started                                           | —     | —                                     |
-| M11 — Credits and Billing                       | Not started                                           | —     | —                                     |
-| M12 — Analytics, Security, and Launch Readiness | Not started                                           | —     | —                                     |
+| Milestone                                       | Status                                                | PR     | Merge commit                           |
+| ----------------------------------------------- | ----------------------------------------------------- | ------ | -------------------------------------- |
+| M1 — Foundation and Architecture                | Done                                                  | PR #1  | `3590fe0`                              |
+| M2 — Authentication and Workspace Creation      | Done                                                  | PR #2  | `6444ad6`                              |
+| M3 — Workspace Management                       | Done                                                  | PR #3  | `7e6b4e6`                              |
+| M4 — Professional Identity and CV Library       | Done (live Supabase/Gemini/Firecrawl checks deferred) | PR #4  | `80993d3`                              |
+| M5 — Campaign Management                        | Done (live Supabase checks deferred)                  | PR #5  | `e39fcf7`                              |
+| M6 — Central Agent and Context Intelligence     | Done (live Supabase/Gemini checks deferred)           | PR #6  | squash merge of PR #6 (see `git log`)  |
+| M7 — Agent Orchestration                        | Done (live Supabase/worker checks deferred)           | PR #9  | squash merge of PR #9 (see `git log`)  |
+| M8 — Opportunity Discovery and Research         | Done (live Serper/Firecrawl/worker checks deferred)   | PR #10 | squash merge of PR #10 (see `git log`) |
+| M9 — Application Intelligence and Approvals     | Not started                                           | —      | —                                      |
+| M10 — Integrations and Durable Execution        | Not started                                           | —      | —                                      |
+| M11 — Credits and Billing                       | Not started                                           | —      | —                                      |
+| M12 — Analytics, Security, and Launch Readiness | Not started                                           | —      | —                                      |
 
 ## Owner decisions (binding unless the owner changes them)
 
@@ -30,7 +30,8 @@ updates statuses when a milestone PR is merged.
   user's CV and campaign, tailor applications and apply — within the campaign's automation permission.
 - **Hosting:** web app on **Vercel** (Root Directory `apps/web`, Next.js); only the **worker on Rumpty**
   via the Blueprint `render.yaml`. Migrations are a manual step; CI never touches the live database.
-- **AI:** Gemini only (`GEMINI_API_KEY`, `GEMINI_MODEL`, default `gemini-2.5-flash`) behind the
+- **AI:** Gemini only (`GEMINI_API_KEY`, `GEMINI_MODEL`; the owner sets the model in the environment — the code default
+  `gemini-2.5-flash` is retired and only a fallback when `GEMINI_MODEL` is unset) behind the
   `AiProvider` abstraction; no fallback provider. Never name the model's company in user-facing copy.
   Without a key, features say "not configured" — never fake AI output.
 - **Queue:** Postgres-backed durable queue preferred (no Redis).
@@ -197,9 +198,18 @@ Application/Communication (M9) and Follow-up (M10) are registered and shown as n
 
 ## M8 — Opportunity Discovery and Research
 
-Status: **Next**
+Status: **Done (live Serper/Firecrawl/worker checks deferred)** — PR #10
 
-Notes: Jobberman-style discovery: find real jobs for each campaign, de-duplicate, match against the campaign CV and verified profile. Plug Discovery, Research and Matching into the M7 registry as runnable specialists (runner + `private.agent_specialist_runnable` in a new migration); their AI calls go on the usage ledger.
+Notes: Jobberman-style discovery per campaign. Migration `20261229000000_opportunity_discovery`
+(opportunities, opportunity_sources, company_research, opportunity_discovery_runs; RLS; lease-checked
+worker writers; rate-limited, audited member functions; job type `opportunity.discovery`). Package
+`@zuilt/opportunities`: search adapter (Serper; "not configured" without a key), listing-page
+retrieval through the M4 SSRF/robots-safe Firecrawl fetcher, normalisation, per-campaign dedupe
+(canonical URL + title/company fingerprint), company research notes from search results, and
+**rule-based** matching with explanations (labelled "Rule-based estimate"; no AI in M8, so no usage
+ledger entries yet). Discovery, Research and Matching are runnable specialists in the M7 registry.
+Campaign page Opportunities panel (discover, triage: shortlist / dismiss) and real campaign card
+counts. AI-assisted matching is deferred (see [deferred.md](deferred.md)).
 
 **Deliver**
 

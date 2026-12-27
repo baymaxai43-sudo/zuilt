@@ -43,6 +43,7 @@ describe('GET /api/health (handler with injected deps)', () => {
       supabaseServiceRole: false,
       ai: false,
       portfolioFetch: false,
+      opportunitySearch: false,
     });
   });
 

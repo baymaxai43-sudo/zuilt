@@ -4,63 +4,93 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 
 ## Current status (resume here)
 
-| Milestone                                 | Status                      | Merged as                         |
-| ----------------------------------------- | --------------------------- | --------------------------------- |
-| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`)                 |
-| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`)                 |
-| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`)                 |
-| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`)                 |
-| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`)                 |
-| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)                    |
-| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)                    |
-| M8 Opportunity discovery and research     | **In progress** (Hark)      | branch `m8-opportunity-discovery` |
+| Milestone                                 | Status                      | Merged as         |
+| ----------------------------------------- | --------------------------- | ----------------- |
+| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`) |
+| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`) |
+| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`) |
+| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`) |
+| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`) |
+| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)    |
+| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)    |
+| M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)   |
+| M9 Application intelligence and approvals | **Next**                    | —                 |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
 
-**M8 in progress (Hark, branch `m8-opportunity-discovery`, draft PR #10) — paused 2026-12-26 17:28 WAT.**
+**Next step — M9 Application intelligence and approvals** (spec §10, §11, §18 M9). Build on M8's
+stored opportunities (`@zuilt/opportunities`) and the M7 orchestration:
 
-Done (pushed): migration `20261229000000_opportunity_discovery` (opportunities, opportunity_sources,
-company_research, opportunity_discovery_runs; RLS; worker-only lease-checked writers; member
-`request_opportunity_discovery` with SQL rate limits and `set_opportunity_status`, audited; job type
-`opportunity.discovery`; run/job status trigger; discovery/research/matching runnable). Package
-`@zuilt/opportunities` (Serper adapter + unconfigured provider, normalisation/dedupe keys, rule-based
-matching with explanations, pipeline using the M4 Firecrawl/SSRF/robots fetcher, services, worker
-handler). Agent runners for discovery/research/matching, prompt updated, worker wiring (lease 300 s).
-API routes (list / discover / status), campaign page Opportunities panel, real campaign card counts.
-Config/env: `SERPER_API_KEY`, `SERPER_API_URL` in env schema, `.env.example`, `render.yaml`.
-Tests: opportunities unit (21) + DB integration (7), agent M8 orchestration test, web route test,
-existing tests updated; CI smoke updated. Locally passing: format:check, lint, typecheck,
-check:secrets, and the agent / opportunities / campaign+agent+opportunity route suites.
-
-Remaining: run the full `pnpm test` and `pnpm build`; verify worker prod bundle
-(`pnpm --filter @zuilt/worker deploy --prod --legacy` + `node dist/main.js --once`); update docs
-(architecture, api, deferred incl. live Serper/Firecrawl tests and Gemini-assisted matching deferred,
-milestones → In review, README); replace PR #10 description with the milestone report; CI green on
-final head; mark ready; squash-merge (owner approved); confirm CI on main.
-
-**Next step — M8 Opportunity discovery and research** (spec §8, §9, §18 M8; owner goal: work like an
-automated Jobberman — find real jobs, match them to the campaign CV and profile, then M9 tailors and
-applies). Build on the M7 orchestration in `packages/agent`:
-
-- **Specialists plug in; they are not new agents.** Add runners for `discovery`, `research` and
-  `matching` to `SPECIALIST_RUNNERS` (`specialist-runners.ts`), flip `runnable` in `specialists.ts`
-  and `private.agent_specialist_runnable` in a **new** migration (never edit `20261228000000`). Each
-  runner reads as the requesting member (`SpecialistInput.actor`, RLS, conversation scope) and
-  returns `{ summary, output }`; results are written by the worker under the job lease.
-- **Sources behind adapters** (Firecrawl, search providers; "not configured" without keys), SSRF-safe
-  like M4's portfolio client; never invent listings — store source URL and retrieval time.
-- **AI calls in specialists** must be rate limited and recorded in `ai_usage_events` (extend
-  `feature`; add a worker-side begin/finish that does not need a conversation lock).
-- **Queue:** jobs are `background_jobs` rows (`private.claim_background_jobs` etc.); add job types to
-  its check constraint in the new migration. Set campaign `lastExecutionAt` / discovered counts from
-  real results. External actions stay behind `authorizeToolCall` / `campaignRequiresApproval`.
+- **Application and Communication specialists plug in** like M8's: runner in
+  `SPECIALIST_RUNNERS`, `runnable` in `specialists.ts` and `private.agent_specialist_runnable` in a
+  **new** migration (never edit `20261229000000` or earlier). Read as the requesting member; write
+  results only under the job lease.
+- **Tailoring is AI work**: CV tailoring, cover letters and messages go through `@zuilt/ai`, must be
+  grounded in the user's verified/user-provided facts (no invented claims — same grounding rules as
+  M4/M6), be rate limited, and be recorded in `ai_usage_events` (add a worker-side begin/finish that
+  does not need a conversation lock). Use the campaign's context and its primary CV version, and
+  record which version was used.
+- **Approvals**: every external action calls `campaignRequiresApproval` / `authorizeToolCall`; count
+  actions per campaign per day transactionally; store approval/rejection records with who, when,
+  payload summary and result; audit both. Nothing is sent before M10's integrations — drafts and
+  approvals only unless the owner decides otherwise.
+- **Application tracking** per opportunity (draft → approved → submitted/rejected), linked to the
+  `opportunities` row; campaign card `applicationsPrepared` from real rows.
+- Optional, owner's call: AI-assisted matching on top of M8's rule-based score (must stay labelled
+  and on the usage ledger) — currently deferred.
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
-(then `pnpm db:migrate` applies M1–M7, including the `cv-files` bucket and storage policies),
-`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (required to test M4 extraction and the M6 agent
-for real), `FIRECRAWL_API_KEY`, and creating the Vercel (web) and Rumpty (worker) services. See
+(then `pnpm db:migrate` applies M1–M8, including the `cv-files` bucket and storage policies; until
+M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`GEMINI_API_KEY` (and `GEMINI_MODEL` set in the environment — the code default is retired),
+`FIRECRAWL_API_KEY`, `SERPER_API_KEY`, and the Vercel (web) / Rumpty (worker) services. See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-27 — M8 Opportunity Discovery and Research
+
+**Built by Hark** on branch `m8-opportunity-discovery` (PR #10), from `main` at `79c6aa0`. No live
+database, search or scraping key was used; nothing ran against the live project.
+
+**Delivered**
+
+- Migration `20261229000000_opportunity_discovery`: `opportunity_discovery_runs`, `opportunities`,
+  `opportunity_sources`, `company_research` (RLS, member SELECT only); member functions
+  `request_opportunity_discovery` (1 open run per campaign, 10/member/workspace and 30/workspace per
+  24 h; audited) and `set_opportunity_status` (audited); worker-only lease-checked writers
+  `begin_discovery_run`, `record_discovered_opportunity` (dedupe by canonical URL key and
+  title+company fingerprint), `finish_discovery_run`, `abandon_discovery_run`,
+  `record_opportunity_match`, `record_company_research`; job type `opportunity.discovery`; run/job
+  status sync trigger; Discovery, Research and Matching specialists runnable.
+- `packages/opportunities` (new): `SerperSearchProvider` + unconfigured provider, URL
+  canonicalisation / listing detection / normalisation, rule-based matching with explanations
+  ("Rule-based estimate"; no AI model involved), the discovery pipeline using the M4
+  Firecrawl/SSRF/robots fetcher (caps: 3 queries, 30 results, 8 page fetches, 1 s per-host gap),
+  company research from search results, services and the `opportunity.discovery` worker handler.
+- `packages/agent`: Discovery, Research and Matching runners; prompt updated: discovery, research and
+  matching run as background specialists; the assistant never names or recommends openings
+  itself. `packages/campaigns`: real `opportunitiesDiscovered` and `lastExecutionAt`.
+  `packages/config`: `SERPER_API_KEY`, `SERPER_API_URL`; health reports `opportunitySearch`.
+- `apps/worker`: discovery handler and providers wired (lease 300 s, 240 s discovery timeout).
+- `apps/web`: `GET …/campaigns/:id/opportunities`, `POST …/opportunities/discover`,
+  `POST …/opportunities/:id/status`; campaign page Opportunities panel; campaign cards show real counts.
+- Config/deploy: `.env.example`, `render.yaml`; CI smoke: health reports `20261229000000`, cross-site
+  discovery refused, opportunity list answers `CONFIG_ERROR` without Supabase.
+
+**Tests** — 411 total (380 on `main` before M8), all run against throwaway Postgres (17 locally,
+embedded; 16 in CI): `packages/opportunities` 28 (21 unit: search adapter, normalisation, dedupe
+keys, matching, pipeline; 7 DB integration: grants/RLS/isolation, discovery and dedupe, lease
+checks, rate limits, triage), agent M8 orchestration integration test, web opportunity route
+integration tests (2), health and existing suites updated.
+
+**Verified locally:** format, lint, typecheck, secret scan, all tests, production build; worker
+production bundle (`pnpm --filter @zuilt/worker deploy --prod --legacy` + `node dist/main.js --once`):
+idles cleanly without `DATABASE_URL`; with an unreachable database the long-running worker logs
+`poll failed` and keeps polling (`--once` exits 1, as before).
+
+**Deferred:** see [deferred.md](deferred.md) (M8): live Serper and Firecrawl calls, the migration on
+the live project, a deployed worker run, browser tests of the panel, and AI-assisted matching
+(matching is rule-based only).
 
 ## 2026-12-26 — M7 Agent Orchestration
 
