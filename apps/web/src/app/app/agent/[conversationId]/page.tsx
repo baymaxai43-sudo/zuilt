@@ -1,5 +1,4 @@
-import type { Metadata, Route } from 'next';
-import Link from 'next/link';
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { AppError } from '@zuilt/errors';
 import { uuidParam } from '@zuilt/workspaces/schemas';
@@ -34,26 +33,5 @@ export default async function ConversationPage({ params }: Props) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
     throw error;
   }
-  const c = initial.conversation;
-
-  return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <Link
-          href={'/app/agent' as Route}
-          className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-ink"
-        >
-          ← Conversations
-        </Link>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink sm:text-[1.75rem]">
-          {c.title ?? 'New conversation'}
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          {c.campaign ? `Campaign: ${c.campaign.name}` : 'Profile and workspace'} · visible only to
-          you
-        </p>
-      </div>
-      <AgentChat workspaceId={active.workspaceId} initial={initial} />
-    </div>
-  );
+  return <AgentChat workspaceId={active.workspaceId} initial={initial} />;
 }

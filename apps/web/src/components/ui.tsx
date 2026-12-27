@@ -570,7 +570,11 @@ export type IconName =
   | 'bolt'
   | 'mail'
   | 'plus'
-  | 'compass';
+  | 'compass'
+  | 'stop'
+  | 'arrow-up'
+  | 'arrow-down'
+  | 'sliders';
 
 const ICON_PATHS: Record<IconName, string> = {
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z',
@@ -598,6 +602,10 @@ const ICON_PATHS: Record<IconName, string> = {
   mail: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 1 9 7 9-7',
   plus: 'M12 5v14m-7-7h14',
   compass: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5 5-2Z',
+  stop: 'M7 7h10v10H7z',
+  'arrow-up': 'M12 19V5m-6 6 6-6 6 6',
+  'arrow-down': 'M12 5v14m-6-6 6 6 6-6',
+  sliders: 'M4 7h10m4 0h2M4 17h4m4 0h8M16 5v4M10 15v4',
 };
 
 export function Icon({ name, className = 'h-4 w-4' }: { name: IconName; className?: string }) {
