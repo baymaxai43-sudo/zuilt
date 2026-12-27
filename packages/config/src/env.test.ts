@@ -172,3 +172,21 @@ describe('loadPublicEnv', () => {
     expect(Object.keys(env)).toEqual(['NEXT_PUBLIC_SUPABASE_URL']);
   });
 });
+
+describe('DATABASE_URL fallback', () => {
+  it('uses POSTGRES_URL without its query params when DATABASE_URL is unset', () => {
+    const env = loadServerEnv({
+      POSTGRES_URL:
+        'postgres://u:p@pooler.example.com:6543/postgres?sslmode=require&supa=base-pooler.x',
+    });
+    expect(env.DATABASE_URL).toBe('postgres://u:p@pooler.example.com:6543/postgres');
+  });
+
+  it('prefers DATABASE_URL when both are set', () => {
+    const env = loadServerEnv({
+      DATABASE_URL: 'postgres://a:b@db.example.com:5432/postgres',
+      POSTGRES_URL: 'postgres://u:p@pooler.example.com:6543/postgres',
+    });
+    expect(env.DATABASE_URL).toBe('postgres://a:b@db.example.com:5432/postgres');
+  });
+});

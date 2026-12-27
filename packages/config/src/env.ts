@@ -208,8 +208,24 @@ function toIssues(error: z.ZodError): EnvIssue[] {
 }
 
 /** Parse and validate server env. Pure: pass a source for tests. Throws EnvValidationError. */
+/**
+ * Vercel's Supabase integration provides the pooled connection as POSTGRES_URL.
+ * When DATABASE_URL is not set, use it, dropping integration-only query params
+ * (TLS is controlled by DATABASE_SSL).
+ */
+export function withDatabaseUrlFallback(env: Record<string, string>): Record<string, string> {
+  if (env.DATABASE_URL || !env.POSTGRES_URL) return env;
+  try {
+    const u = new URL(env.POSTGRES_URL);
+    u.search = '';
+    return { ...env, DATABASE_URL: u.toString() };
+  } catch {
+    return { ...env, DATABASE_URL: env.POSTGRES_URL };
+  }
+}
+
 export function loadServerEnv(source: EnvSource = process.env): ServerEnv {
-  const normalised = normalise(source);
+  const normalised = withDatabaseUrlFallback(normalise(source));
   const issues = leakedPublicSecrets(normalised);
   const result = serverEnvSchema.safeParse(normalised);
   if (!result.success) issues.push(...toIssues(result.error));
