@@ -16,8 +16,9 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)    |
 | Backend API on Rumpty (hosting refactor)  | Done                        | PR #12 (`26d0739`) |
 | Landing page and UI refresh               | Done                        | PR #13 (`aa270bd`) |
-| Agent chat redesign                       | In review                   | draft PR           |
-| M9 Application intelligence and approvals | **Next**                    | —                  |
+| Agent chat redesign                       | Done                        | PR #14 (`3f3a674`) |
+| M9 Application intelligence and approvals | **In review**               | draft PR           |
+| M10 Integrations and durable execution    | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
@@ -32,26 +33,23 @@ client components through `lib/client/api.ts` (ESLint blocks value imports of th
 and any import of `@zuilt/db` / `@zuilt/ai` / `@zuilt/api` in `apps/web`). Route tests live next to
 the routes in `packages/api` (bearer-token `FakeAuth`, `TestBrowser`).
 
-**Next step — M9 Application intelligence and approvals** (spec §10, §11, §18 M9). Build on M8's
-stored opportunities (`@zuilt/opportunities`) and the M7 orchestration:
+**M9 is in review** (branch `m9-applications`, draft PR): applications per opportunity, grounded
+AI drafts, approvals with Autopilot, tracking — see the M9 entry below. Its migration
+`20261230000000_application_intelligence.sql` is **not applied to the live database**; the owner
+applies it (after M1–M8) when merging.
 
-- **Application and Communication specialists plug in** like M8's: runner in
-  `SPECIALIST_RUNNERS`, `runnable` in `specialists.ts` and `private.agent_specialist_runnable` in a
-  **new** migration (never edit `20261229000000` or earlier). Read as the requesting member; write
-  results only under the job lease.
-- **Tailoring is AI work**: CV tailoring, cover letters and messages go through `@zuilt/ai`, must be
-  grounded in the user's verified/user-provided facts (no invented claims — same grounding rules as
-  M4/M6), be rate limited, and be recorded in `ai_usage_events` (add a worker-side begin/finish that
-  does not need a conversation lock). Use the campaign's context and its primary CV version, and
-  record which version was used.
-- **Approvals**: every external action calls `campaignRequiresApproval` / `authorizeToolCall`; count
-  actions per campaign per day transactionally; store approval/rejection records with who, when,
-  payload summary and result; audit both. Nothing is sent before M10's integrations — drafts and
-  approvals only unless the owner decides otherwise.
-- **Application tracking** per opportunity (draft → approved → submitted/rejected), linked to the
-  `opportunities` row; campaign card `applicationsPrepared` from real rows.
-- Optional, owner's call: AI-assisted matching on top of M8's rule-based score (must stay labelled
-  and on the usage ledger) — currently deferred.
+**Next step — M10 Integrations and durable execution** (spec §12, §13, §18 M10):
+
+- **Execution of approved actions.** M9 leaves every approval at `execution_status = 'not_started'`.
+  M10 adds the integrations (Gmail/Outlook OAuth, permitted job-platform submissions), a queue job
+  type that picks up `approved` + `not_started` approvals, **re-checks** the approval inside the
+  execution transaction (still approved, documents still the latest versions, `payload_sha256`
+  unchanged, campaign active, Autopilot setter still owner/admin), executes once (idempotency key =
+  approval id) and writes `execution_status`, `execution_result`, `executed_at` and an audit entry.
+  `applied_via = 'zuilt'` is reserved for this.
+- Follow-up specialist, scheduled discovery from `discoveryFrequency`, cancellation of running work.
+- Specialist writes as the requesting member (M9 Application/Communication specialists use the member
+  functions, not lease-bound worker functions) — consider a lease check if that matters.
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
 (then `pnpm db:migrate` applies M1–M8, including the `cv-files` bucket and storage policies; until
@@ -61,6 +59,102 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-28 — M9: Application intelligence and approvals
+
+**Objective (spec §9 "Application preparation", §10, §11, §18 M9):** CV tailoring, cover letters,
+application drafting, communication drafting, an approval interface and application tracking —
+with applications in the right campaign context, every generated claim grounded in the user's own
+information, external actions behind authorisation, and auditable approvals and rejections.
+
+**Owner decisions applied:** ask before every external action by default; **Autopilot** = the
+existing `limited` / `full` automation modes (owner/admin only to turn on, anyone can switch back):
+approvals are granted automatically without prompting and still fully written to the audit log; the
+UI labels the modes "Ask first", "Autopilot within limits" and "Autopilot" and shows a banner with
+"Switch to ask first" on campaigns and applications. Nothing is sent externally in M9: approval
+records intent only; execution is M10.
+
+**Database — `20261230000000_application_intelligence.sql`** (RLS on every table, members `SELECT`
+only, all writes through `private.*` SECURITY DEFINER functions with empty `search_path`, audited):
+
+- `applications` — one per opportunity (`unique (opportunity_id)`), composite FKs to campaign and
+  opportunity in the same workspace, the CV **and CV version** used plus a readable label, tracking
+  `stage` (draft → pending_approval → approved → applied → interviewing → offer → hired /
+  not_selected / withdrawn), `applied_at` / `applied_via` (`manual` now, `zuilt` reserved), notes.
+- `application_documents` — immutable versions per kind (`cv_tailoring`, `cover_letter`, `answers`,
+  `outreach_message`, `follow_up_message`): structured content, plain-text body, `content_sha256`
+  computed **in SQL** from the body, `generated_by` ai/user, provider/model, `usage_id`, grounding
+  report and status (`grounded` / `needs_review` / `user_edited`).
+- `approvals` — action type, destination (+ host), covered document ids, payload summary,
+  `payload_sha256` (action + destination + CV version + document hashes), status (pending /
+  approved / rejected / superseded / cancelled), `authorization_kind` (user_approval /
+  automation_limited / automation_full), automation mode snapshot, decision reason, requested
+  by/at, decided by/at/note, execution status/result/at (always `not_started` in M9). Partial
+  unique index: **one open approval per application and action** (no duplicate submissions).
+- `application_events` — member-visible timeline; every event also goes to `audit_logs`.
+- `ai_usage_events` gains feature `application_document` and `application_id`.
+- Functions (authenticated): `create_application`, `set_application_cv`,
+  `begin_application_ai_call` (limits: 5/min and 40/day per member per workspace, 200/day per
+  workspace, one draft in progress per application), `save_application_document`,
+  `request_application_approval`, `decide_approval`, `cancel_approval`, `set_application_stage`,
+  `update_application_notes`. Internal: `lock_application`, `add_application_event`,
+  `destination_host`, `approval_decision` (mirrors `approvalDecision()` — parity tested),
+  `close_open_approvals`, `application_cv_snapshot`. `agent_specialist_runnable` now includes
+  `application` and `communication`.
+- Rules in SQL: approvals cover exact content — saving a new version of a covered draft, or
+  changing the CV, **supersedes** open approvals and returns the application to draft; approving
+  re-checks that the covered drafts are still the latest; members may decide only approvals they
+  requested (owners/admins any); Autopilot authorises only if the campaign is active, the person who
+  enabled it is **still** owner/admin (else `automation_setter_not_authorized` → a person must
+  approve), and for limited mode the action/destination are allowed and the **daily cap** (approved
+  actions for the campaign in the last 24 h, counted under the campaign lock) is not reached;
+  marking an application applied or withdrawn cancels open approvals.
+
+**Backend — new package `@zuilt/applications`:**
+
+- `grounding.ts` — sources = verified/user-provided profile facts, this campaign's facts,
+  user-written campaign context and reuse-authorised confirmed portfolio projects (never unverified
+  suggestions, never another campaign), each with a reference `S1…`; facts from the application's
+  CV version first. Deterministic checks remove statements that cite unknown references, contain
+  numbers the cited sources do not state, name skills the user's records never mention (listing
+  requirements included), name organisations/products/places not in the user's records or the
+  opening's title/company/location, or make uncited first-person experience claims; summaries and
+  answers are strict (every statement must cite). Removed statements are kept in the report with
+  their reasons. User edits are kept verbatim with warnings.
+- `generation.ts` — prompts (system rules; listing and user note fenced as untrusted data),
+  structured-output schemas per kind, validation, assembly; greetings, subjects, sign-offs and the
+  signature (the user's own name fact) are written by ZUILT, never the model; CV gaps computed
+  deterministically from the listing and the M8 match.
+- `service.ts` — list/get/create, AI drafts via `@zuilt/ai` (usage ledger, typed failures, nothing
+  saved on failure, `profile_incomplete` when nothing usable exists, `ai_not_configured` 503), user
+  edits, approvals, tracking. Approval preview uses `approvalDecision`; the database decides.
+- Agent: **Application** specialist (prepares up to 2 shortlisted openings: application + CV
+  tailoring + cover letter) and **Communication** specialist (outreach drafts for up to 2
+  applications, reports pending approvals) are runnable; neither requests or grants approvals. The
+  worker passes the configured AI provider.
+- Campaign cards: `applicationsPrepared` counts real applications.
+- `destinationHost()` (M5) no longer treats a URL with user info (`https://user@host/x`) as an email
+  address (safety fix; SQL mirrors it).
+
+**API (12 routes, `application-routes.ts`):** `GET /applications`, `GET /approvals`,
+`POST /campaigns/:campaignId/applications`, `GET|PATCH /applications/:id`, `PUT …/cv`,
+`POST …/documents/generate`, `POST …/documents`, `POST …/approvals`, `POST …/stage`,
+`POST /approvals/:id/decision`, `POST /approvals/:id/cancel` (all under `/api/workspaces/:ws`).
+
+**Web:** `/app/applications` (pending approvals + applications with stage tabs) and
+`/app/applications/[id]` (Autopilot banner, CV picker, drafts per kind with references, grounding
+report and removed statements, write with AI / edit, approval request with preview, approval cards
+with approve/reject/cancel, tracking and notes, history); "Prepare application" / "Open
+application" on opportunity cards; Autopilot banner on the campaign page; pending-approvals notice on
+Overview; Applications enabled in the nav. Built with the PR #13/#14 design system.
+
+**Tests:** 554 total locally (Postgres 17): `@zuilt/applications` 45 (34 unit — grounding,
+assembly of every kind, prompt fencing, schemas, errors; 11 DB — grants/RLS/isolation, CV version,
+AI drafts + ledger + failures, rate limits, approval flow incl. supersede/duplicates/permissions,
+Autopilot full/limited/daily cap/setter demoted, tracking, SQL↔TS decision and host parity), API
+routes +3 cases (auth on all 12 routes, origin checks, isolation, not-configured 503,
+approvals, Autopilot), agent +2 (specialists), web +4 (application workspace render, Autopilot,
+nav). CI smoke updated (migration `20261230000000`, M9 foreign-origin writes, new pages gated).
 
 ## 2026-12-27 — Agent chat redesign (owner request, not a milestone)
 

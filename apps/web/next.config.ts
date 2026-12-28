@@ -14,6 +14,7 @@ const nextConfig: NextConfig = {
   // imports their types and pure modules (lint-enforced); data comes from the backend API.
   transpilePackages: [
     '@zuilt/agent',
+    '@zuilt/applications',
     '@zuilt/campaigns',
     '@zuilt/config',
     '@zuilt/errors',

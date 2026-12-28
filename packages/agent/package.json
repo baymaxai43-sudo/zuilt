@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@zuilt/ai": "workspace:*",
+    "@zuilt/applications": "workspace:*",
     "@zuilt/campaigns": "workspace:*",
     "@zuilt/db": "workspace:*",
     "@zuilt/errors": "workspace:*",

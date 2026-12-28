@@ -6,7 +6,7 @@ import type { Route } from 'next';
  * (app/app/[section]/page.tsx) and never show sample data.
  */
 
-export type SectionSlug = 'opportunities' | 'applications' | 'integrations' | 'billing';
+export type SectionSlug = 'opportunities' | 'integrations' | 'billing';
 
 export interface NavItem {
   label: string;
@@ -29,13 +29,6 @@ export const UPCOMING_SECTIONS: Record<SectionSlug, UpcomingSection> = {
     milestone: 'M8',
     summary:
       'Jobs, gigs and programmes discovered for your campaigns, de-duplicated and ranked against your profile.',
-  },
-  applications: {
-    slug: 'applications',
-    label: 'Applications',
-    milestone: 'M9',
-    summary:
-      'Tailored application drafts and the approvals you give before anything is sent on your behalf.',
   },
   integrations: {
     slug: 'integrations',
@@ -71,7 +64,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // M4: CV Library (with the Professional Profile at /app/profile).
   { label: 'CV Library', href: '/app/cv-library' as Route, available: true },
   section('opportunities'),
-  section('applications'),
+  // M9: applications, drafts and approvals.
+  { label: 'Applications', href: '/app/applications' as Route, available: true },
   { label: 'Activity', href: '/app/activity' as Route, available: true },
   section('integrations'),
   section('billing'),

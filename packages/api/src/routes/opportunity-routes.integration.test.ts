@@ -172,7 +172,7 @@ describe.skipIf(!baseUrl)('opportunity routes (TEST_DATABASE_URL)', () => {
     });
     expect(campaigns.body.data.campaigns[0].progress).toMatchObject({
       opportunitiesDiscovered: 1,
-      applicationsPrepared: null,
+      applicationsPrepared: 0,
     });
     expect(campaigns.body.data.campaigns[0].progress.lastExecutionAt).not.toBeNull();
   });

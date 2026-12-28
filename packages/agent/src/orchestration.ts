@@ -26,6 +26,9 @@ export const SPECIALIST_TIMEOUTS: Partial<Record<SpecialistName, number>> = {
   discovery: 240_000,
   research: 120_000,
   matching: 60_000,
+  // Several AI drafts in a row (each call has its own 60 s timeout).
+  application: 240_000,
+  communication: 150_000,
 };
 
 /** The parts of a claimed queue job this handler needs (structurally the worker's job). */

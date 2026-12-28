@@ -357,6 +357,15 @@ archived|restored|deleted`, `campaign.automation_changed` (from/to + limits), `c
   `lease_lost` (ZA409), `access_revoked` (ZA403), `invalid_opportunity`, `invalid_job` (ZA422),
   `discovery_rate_limited`, `workspace_discovery_rate_limited` (ZA429).
 
+### 7.7 M9 schema (`20261230000000_application_intelligence.sql`)
+
+`applications` (one per opportunity; CV + CV version used; tracking stage), `application_documents`
+(immutable versions per kind with grounding report and SQL-computed `content_sha256`), `approvals`
+(action, destination, covered documents, payload summary + `payload_sha256`, decision or automation
+authorisation, execution fields for M10; one open approval per application and action),
+`application_events` (member-visible timeline, mirrored to `audit_logs`). `ai_usage_events` gains
+`application_document` and `application_id`. RLS: workspace members read; no direct writes.
+
 ## 8. Health
 
 `GET /health` (and the same report at `GET /api/health`) on the backend service = liveness +
@@ -738,6 +747,35 @@ re-score existing opportunities. Discovery makes no AI calls, so nothing goes on
 time, the match explanation, company research notes, and actions to run discovery and shortlist or
 dismiss. Campaign cards show real opportunity counts and the last run.
 
+## 11g. Applications and approvals (M9)
+
+- **Package `@zuilt/applications`**: `model.ts` (pure, used by the web app), `grounding.ts`,
+  `generation.ts`, `schemas.ts`, `errors.ts`, `service.ts`. Routes in
+  `packages/api/src/routes/application-routes.ts`.
+- **Campaign context.** Every draft reads `getCampaignContext()` for the application's own campaign:
+  verified/user-provided profile facts, that campaign's facts and user-written context, and
+  reuse-authorised portfolio projects. Facts from the application's CV version are listed first.
+- **Grounding.** The model must cite source references for every statement about the applicant;
+  `grounding.ts` decides deterministically what stays (numbers in the cited sources, skills in the
+  user's records, names in the records or the opening's own title/company/location, no uncited
+  first-person claims; strict citation for summaries and answers). Removed statements are stored with
+  reasons and shown. Greetings, subjects, sign-offs and signatures are never written by the model.
+  The listing and the user's note are fenced as untrusted data in the prompt.
+- **Approvals.** `private.request_application_approval` binds an approval to the exact latest drafts
+  (and CV version) via hashes, applies `private.approval_decision` (mirror of
+  `campaignRequiresApproval`, parity-tested) and records who/when/why. **Autopilot** (`limited` /
+  `full`) authorises automatically only while the campaign is active, the person who enabled it is
+  still owner/admin, and (limited) the action and destination are allowed and fewer than the daily
+  cap of actions were approved for the campaign in the last 24 h (counted under the campaign lock).
+  Every automatic approval writes `approval.requested` + `approval.auto_authorized` to the audit log.
+  New draft versions or CV changes supersede open approvals; applied/withdrawn cancel them.
+- **No external execution in M9.** `execution_status` stays `not_started`; M10's executor must re-check
+  the approval, hashes and Autopilot conditions inside its own transaction and execute once per
+  approval id.
+- **Specialists.** Application (prepares up to 2 shortlisted openings with CV tailoring + cover
+  letter) and Communication (outreach drafts) run in the worker as the requesting member through the
+  same services; they never request or grant approvals.
+
 ## 12. Security baseline (M1)
 
 - No secrets in the repo: `.env*` ignored except `.env.example`; `pnpm check:secrets` runs in CI.
@@ -762,7 +800,7 @@ renders "Invitation not found" read through the API, `/api/me` is `404` on the w
 writes to the web's own cookie routes `403`). DB integration suites create and drop their own databases
 on the service container.
 
-## 14. Architectural decisions (M1–M8)
+## 14. Architectural decisions (M1–M9)
 
 | Decision                                                                                             | Why                                                                                    | Impact                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

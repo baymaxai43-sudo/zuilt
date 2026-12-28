@@ -1,6 +1,8 @@
 import type { Metadata, Route } from 'next';
 import Link from 'next/link';
-import { ButtonLink, Card, Icon, PageHeader, type IconName } from '@/components/ui';
+import type { ApprovalView } from '@zuilt/applications';
+import { Alert, ButtonLink, Card, Icon, PageHeader, type IconName } from '@/components/ui';
+import { backendCall } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
 export const metadata: Metadata = { title: 'Overview' };
@@ -38,6 +40,11 @@ export default async function AppHome() {
   const { active, account } = viewer;
   const canInvite = active.role === 'owner' || active.role === 'admin';
   const name = account.user.displayName;
+  // Pending approvals (spec §4.3). A failed read hides the notice instead of breaking Overview.
+  const pending = await backendCall<{ approvals: ApprovalView[] }>(
+    `/api/workspaces/${active.workspaceId}/approvals?filter=pending`,
+  );
+  const pendingCount = pending.ok ? pending.data.approvals.length : 0;
 
   return (
     <div className="flex flex-col gap-8">
@@ -51,6 +58,18 @@ export default async function AppHome() {
           </>
         }
       />
+
+      {pendingCount > 0 ? (
+        <Alert
+          tone="warning"
+          title={`${pendingCount} approval${pendingCount === 1 ? '' : 's'} waiting for you`}
+        >
+          <Link href={'/app/applications' as Route} className="font-semibold underline">
+            Review them in Applications
+          </Link>
+          . Nothing is sent without your approval unless a campaign has Autopilot on.
+        </Alert>
+      ) : null}
 
       <section
         aria-labelledby="start-title"

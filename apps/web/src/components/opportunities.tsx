@@ -8,7 +8,9 @@ import type {
   OpportunityStatus,
   OpportunityView,
 } from '@zuilt/opportunities';
+import type { ApplicationStage } from '@zuilt/applications/model';
 import { api } from '@/lib/client/api';
+import { PrepareApplicationButton } from './applications';
 import { Alert, Button, EmptyState } from './ui';
 
 /**
@@ -122,16 +124,22 @@ function List({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+export type ApplicationsByOpportunity = Record<string, { id: string; stage: ApplicationStage }>;
+
 function OpportunityCard({
   o,
   research,
   canEdit,
   onStatus,
+  workspaceId,
+  application,
 }: {
   o: OpportunityView;
   research: CompanyResearchView | undefined;
   canEdit: boolean;
   onStatus: (id: string, status: OpportunityStatus) => void;
+  workspaceId: string;
+  application: ApplicationsByOpportunity[string] | undefined;
 }) {
   const m = o.match?.explanation;
   return (
@@ -201,14 +209,21 @@ function OpportunityCard({
         </details>
       ) : null}
       <Research research={research} />
-      {canEdit ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {o.status !== 'shortlisted' ? (
+      {canEdit || application ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <PrepareApplicationButton
+            workspaceId={workspaceId}
+            campaignId={o.campaignId}
+            opportunityId={o.id}
+            application={application}
+            canPrepare={canEdit && o.status !== 'dismissed'}
+          />
+          {!canEdit ? null : o.status !== 'shortlisted' ? (
             <Button variant="secondary" onClick={() => onStatus(o.id, 'shortlisted')}>
               Shortlist
             </Button>
           ) : null}
-          {o.status !== 'dismissed' ? (
+          {!canEdit ? null : o.status !== 'dismissed' ? (
             <Button variant="ghost" onClick={() => onStatus(o.id, 'dismissed')}>
               Dismiss
             </Button>
@@ -229,10 +244,13 @@ export function CampaignOpportunitiesPanel({
   initial,
   canSearch,
   canEdit,
+  applications = {},
 }: {
   workspaceId: string;
   campaignId: string;
   initial: CampaignOpportunities;
+  /** Applications already prepared, by opportunity id (M9). */
+  applications?: ApplicationsByOpportunity;
   /** Active campaigns only. */
   canSearch: boolean;
   canEdit: boolean;
@@ -328,6 +346,8 @@ export function CampaignOpportunitiesPanel({
               research={o.companyKey ? research.get(o.companyKey) : undefined}
               canEdit={canEdit}
               onStatus={(id, s) => void setStatus(id, s)}
+              workspaceId={workspaceId}
+              application={applications[o.id]}
             />
           ))}
         </ul>

@@ -4,8 +4,8 @@ import type { CampaignView } from '@zuilt/campaigns';
 import { AUTOMATION_MODE_COPY, optionLabel } from '@zuilt/campaigns/model';
 
 /**
- * Campaign card (spec §4.5). Opportunities and the last discovery run are real (M8);
- * applications (M9) are shown as "not tracked yet" — never as a made-up number.
+ * Campaign card (spec §4.5). Opportunities and the last discovery run (M8) and
+ * applications prepared (M9) are counted from real records — never made-up numbers.
  */
 
 const STATUS_STYLE: Record<CampaignView['status'], string> = {
@@ -72,7 +72,14 @@ export function CampaignCard({ campaign: c }: { campaign: CampaignView }) {
               : String(c.progress.opportunitiesDiscovered)
           }
         />
-        <Stat label="Applications prepared" value="Not tracked yet" hint="Arrives in M9" />
+        <Stat
+          label="Applications prepared"
+          value={
+            c.progress.applicationsPrepared === null
+              ? 'Not tracked yet'
+              : String(c.progress.applicationsPrepared)
+          }
+        />
         <Stat
           label="Last discovery run"
           value={

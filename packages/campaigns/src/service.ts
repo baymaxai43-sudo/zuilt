@@ -92,8 +92,8 @@ export interface CampaignView {
   primaryCv: CampaignCvView | null;
   /**
    * Card counters (spec §4.5). Opportunities discovered and the last discovery run come
-   * from M8's tables; applications arrive in M9, so that one is null — "not tracked
-   * yet", never a made-up 0. lastExecutionAt is null until a discovery run has happened.
+   * from M8's tables, applications prepared from M9's. lastExecutionAt is null until a
+   * discovery run has happened.
    */
   progress: {
     opportunitiesDiscovered: number | null;
@@ -139,6 +139,7 @@ interface CampaignRow {
   context_count: number;
   fact_count: number;
   opportunity_count: number;
+  application_count: number;
   last_run_at: Date | null;
 }
 
@@ -217,7 +218,7 @@ function toCampaign(
     primaryCv: cvs.find((c) => c.isPrimary) ?? null,
     progress: {
       opportunitiesDiscovered: r.opportunity_count,
-      applicationsPrepared: null,
+      applicationsPrepared: r.application_count,
       lastExecutionAt: iso(r.last_run_at),
     },
     counts: { context: r.context_count, facts: r.fact_count },
@@ -240,6 +241,7 @@ async function loadCampaigns(
       (select count(*)::int from public.campaign_context x where x.campaign_id = c.id) as context_count,
       (select count(*)::int from public.professional_facts f where f.campaign_id = c.id) as fact_count,
       (select count(*)::int from public.opportunities o where o.campaign_id = c.id) as opportunity_count,
+      (select count(*)::int from public.applications a where a.campaign_id = c.id) as application_count,
       (select max(coalesce(r.finished_at, r.started_at, r.created_at))
          from public.opportunity_discovery_runs r where r.campaign_id = c.id) as last_run_at
     from public.campaigns c

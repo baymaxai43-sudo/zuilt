@@ -128,6 +128,31 @@ export const API_ROUTES: ReadonlyArray<readonly [HttpMethod, string, keyof Route
     '/api/workspaces/:workspaceId/opportunities/:opportunityId/status',
     'setOpportunityStatus',
   ],
+  // Applications and approvals (M9)
+  ['GET', '/api/workspaces/:workspaceId/applications', 'listApplications'],
+  ['GET', '/api/workspaces/:workspaceId/approvals', 'listApprovals'],
+  ['POST', '/api/workspaces/:workspaceId/campaigns/:campaignId/applications', 'createApplication'],
+  ['GET', '/api/workspaces/:workspaceId/applications/:applicationId', 'getApplication'],
+  ['PATCH', '/api/workspaces/:workspaceId/applications/:applicationId', 'updateApplication'],
+  ['PUT', '/api/workspaces/:workspaceId/applications/:applicationId/cv', 'setApplicationCv'],
+  [
+    'POST',
+    '/api/workspaces/:workspaceId/applications/:applicationId/documents/generate',
+    'generateApplicationDocument',
+  ],
+  [
+    'POST',
+    '/api/workspaces/:workspaceId/applications/:applicationId/documents',
+    'saveApplicationDocument',
+  ],
+  [
+    'POST',
+    '/api/workspaces/:workspaceId/applications/:applicationId/approvals',
+    'requestApplicationApproval',
+  ],
+  ['POST', '/api/workspaces/:workspaceId/applications/:applicationId/stage', 'setApplicationStage'],
+  ['POST', '/api/workspaces/:workspaceId/approvals/:approvalId/decision', 'decideApproval'],
+  ['POST', '/api/workspaces/:workspaceId/approvals/:approvalId/cancel', 'cancelApproval'],
   // Central agent and Activity (M6, M7)
   ['GET', '/api/workspaces/:workspaceId/agent/status', 'agentStatus'],
   ['GET', '/api/workspaces/:workspaceId/agent/executions', 'listAgentExecutions'],

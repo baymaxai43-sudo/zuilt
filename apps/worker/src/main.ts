@@ -10,10 +10,11 @@
  * CORS_ALLOWED_ORIGINS, bearer-token auth verified with Supabase) on PORT. With a
  * database it also runs the
  * poll loop on the durable Postgres queue (PostgresJobSource) with the M7 specialist
- * handler and the M8 discovery handler; without one it idles on UnconfiguredJobSource
+ * handler (M7–M9 specialists) and the M8 discovery handler; without one it idles on UnconfiguredJobSource
  * and says so. Search (Serper) and listing pages (Firecrawl) report "not configured"
  * without their keys; nothing is invented.
  */
+import { getAiProvider } from '@zuilt/ai';
 import { EnvValidationError, getServerEnv, isDatabaseConfigured } from '@zuilt/config';
 import { checkDatabase, closeSql, getSql, sqlProbe } from '@zuilt/db';
 import { createLogger, isLogLevel } from '@zuilt/logger';
@@ -86,8 +87,14 @@ async function main(): Promise<number> {
       search: opportunityDeps.search.isConfigured(),
       listingPages: opportunityDeps.pages.configured,
     });
+    // M9: the Application and Communication specialists write AI drafts (Gemini only).
+    const ai = getAiProvider(env);
+    logger.info('application drafting', { ai: ai.isConfigured() });
     handlers.push(
-      createSpecialistJobHandler({ sql, runners: createSpecialistRunners(opportunityDeps) }),
+      createSpecialistJobHandler({
+        sql,
+        runners: createSpecialistRunners(opportunityDeps, { ai }),
+      }),
       createDiscoveryJobHandler({ sql, deps: opportunityDeps }),
     );
   } else {

@@ -14,7 +14,7 @@ updates statuses when a milestone PR is merged.
 | M6 — Central Agent and Context Intelligence     | Done (live Supabase/Gemini checks deferred)           | PR #6  | squash merge of PR #6 (see `git log`)  |
 | M7 — Agent Orchestration                        | Done (live Supabase/worker checks deferred)           | PR #9  | squash merge of PR #9 (see `git log`)  |
 | M8 — Opportunity Discovery and Research         | Done (live Serper/Firecrawl/worker checks deferred)   | PR #10 | squash merge of PR #10 (see `git log`) |
-| M9 — Application Intelligence and Approvals     | Not started                                           | —      | —                                      |
+| M9 — Application Intelligence and Approvals     | In review                                             | draft  | —                                      |
 | M10 — Integrations and Durable Execution        | Not started                                           | —      | —                                      |
 | M11 — Credits and Billing                       | Not started                                           | —      | —                                      |
 | M12 — Analytics, Security, and Launch Readiness | Not started                                           | —      | —                                      |
@@ -41,6 +41,11 @@ updates statuses when a milestone PR is merged.
 - **Queue:** Postgres-backed durable queue preferred (no Redis).
 - **Rate limiting** on every AI-calling endpoint (per user and per workspace). M6 does this in SQL
   (`private.begin_ai_call`, ledger `ai_usage_events`); new AI features must use the same ledger.
+- **Autopilot (2026-12-28):** default is always ask before any external action. "Autopilot" is the
+  UI name for the existing `limited` ("Autopilot within limits") and `full` ("Autopilot") modes:
+  approvals are granted automatically without prompting and still fully written to the audit log;
+  the UI shows clearly when Autopilot is on, with an easy switch back to "Ask first". In M9 approval
+  records intent only; nothing is sent before M10.
 - **Merging:** the owner approved merging each of M5–M10 once CI is green. From M7 a coding agent
   opens each milestone PR; Hark reviews and merges.
 
@@ -233,9 +238,14 @@ counts. AI-assisted matching is deferred (see [deferred.md](deferred.md)).
 
 ## M9 — Application Intelligence and Approvals
 
-Status: **Not started**
+Status: **In review** — draft PR (branch `m9-applications`)
 
-Notes: Must enforce the automation permission via `campaignRequiresApproval` before any external action; tailor applications to the campaign and CV.
+Notes: Applications per opportunity with the campaign's CV version; grounded AI drafts (CV
+tailoring, cover letters, answers, outreach/follow-up messages) with deterministic grounding checks;
+approvals for every external action enforced in SQL (`private.approval_decision` mirrors
+`campaignRequiresApproval`), Autopilot (limited/full) auto-grants with full audit; tracking stages;
+Application and Communication specialists runnable. Nothing is sent: execution is M10. Migration
+`20261230000000_application_intelligence.sql` (not applied live).
 
 **Deliver**
 

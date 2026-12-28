@@ -3,7 +3,7 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M8 done; next: M9 (Application Intelligence and Approvals).**
+> **Status: in development — Milestones M1–M8 done; M9 (Application Intelligence and Approvals) in review; next: M10 (Integrations and Durable Execution).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,
@@ -30,7 +30,11 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 > sets aside invalid or unverifiable results, researches companies from public search results and
 > scores each listing against the campaign with a transparent **rule-based estimate** and an
 > explanation. The campaign page has an Opportunities panel (run discovery, shortlist, dismiss).
-> Discovery says "not configured" until `SERPER_API_KEY` is set. Later sections arrive in later
+> Discovery says "not configured" until `SERPER_API_KEY` is set. M9 (in review) adds applications:
+> per opportunity, grounded CV tailoring, cover letters, answers and outreach/follow-up drafts written
+> only from information you provided or verified (unsupported statements are removed and shown), an
+> approval record for every external action (ask first by default; **Autopilot** grants approvals
+> automatically and audits them) and application tracking. Nothing is sent before M10. Later sections arrive in later
 > milestones (see [docs/deferred.md](docs/deferred.md)); their navigation entries say so instead of
 > showing data.
 >
@@ -38,17 +42,17 @@ situation, asks for what is missing, plans the work, finds real opportunities an
 > the backend HTTP API on Rumpty with the signed-in user's Supabase access token. The backend (one
 > service: API + job worker) holds the database connection and every provider key.
 
-| Milestone                                            | Status                                                                                 |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| M1 Foundation and architecture                       | Done                                                                                   |
-| M2 Authentication and workspace creation             | Done                                                                                   |
-| M3 Workspace management                              | Done                                                                                   |
-| M4 Professional identity and CV library              | Done (live Supabase / Gemini / Firecrawl checks deferred)                              |
-| M5 Campaign management                               | Done (live Supabase checks deferred)                                                   |
-| M6 Central agent and context                         | Done (live Supabase / Gemini checks deferred)                                          |
-| M7 Agent orchestration (routing, progress, Activity) | Done (live Supabase / worker checks deferred)                                          |
-| M8 Opportunity discovery and research                | Done (live search / Firecrawl / worker checks deferred)                                |
-| M9 Application intelligence and approvals            | Next — see [implementation log](docs/implementation-log.md#current-status-resume-here) |
+| Milestone                                            | Status                                                    |
+| ---------------------------------------------------- | --------------------------------------------------------- |
+| M1 Foundation and architecture                       | Done                                                      |
+| M2 Authentication and workspace creation             | Done                                                      |
+| M3 Workspace management                              | Done                                                      |
+| M4 Professional identity and CV library              | Done (live Supabase / Gemini / Firecrawl checks deferred) |
+| M5 Campaign management                               | Done (live Supabase checks deferred)                      |
+| M6 Central agent and context                         | Done (live Supabase / Gemini checks deferred)             |
+| M7 Agent orchestration (routing, progress, Activity) | Done (live Supabase / worker checks deferred)             |
+| M8 Opportunity discovery and research                | Done (live search / Firecrawl / worker checks deferred)   |
+| M9 Application intelligence and approvals            | In review (draft PR; nothing is sent before M10)          |
 
 ## Repository layout
 

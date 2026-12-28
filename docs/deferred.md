@@ -34,6 +34,10 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 | Signed-in render smoke and browser tests of the campaign Opportunities panel (discover, shortlist, dismiss, filters, research notes)                                                                                                                                | No headless browser and no live Auth; type-checked and built, every API it calls is covered by route tests                                                                                                                      | Playwright in CI (M12 at the latest), or with the live project                                                             |
 | Live sign-in across the split hosting: browser on the Vercel origin → backend on Rumpty with a real Supabase access token (`auth.getUser(token)` verification, token refresh, CORS preflight from the real Vercel origin, `x-zuilt-active-workspace` → cookie sync) | Added with the backend API refactor (2026-12-27); no deployed services or live project. Covered by a local fake Auth API (real supabase-js), an in-memory bearer stand-in, HTTP-level tests and CI smoke (web → API → Postgres) | When both services are deployed and `CORS_ALLOWED_ORIGINS` / `NEXT_PUBLIC_API_URL` are set                                 |
 | Browser test of client-side API calls (bearer token read by `createBrowserClient`, CORS, workspace switch round trip)                                                                                                                                               | No headless browser in the sandbox; the client is unit-tested with an injected `fetch`                                                                                                                                          | Playwright in CI (M12 at the latest), or with the live project                                                             |
+| M9 migration on the live project (`cjwzzcxmvfhkpirogrsb`): new tables, `ai_usage_events` feature/column change, specialists `application`/`communication` runnable                                                                                                  | Not applied to any live database by rule; verified on Postgres 17 locally (fresh DB, applied twice) and Postgres 16 in CI                                                                                                       | Owner applies `20261230000000_application_intelligence.sql` after M1–M8 (`pnpm db:migrate`)                                |
+| Live Gemini application drafts (structured output with the M9 `RESPONSE_SCHEMAS`, draft quality, how often grounding removes statements on real profiles)                                                                                                           | No live key used in this work; generation is tested with `TestOnlyScriptedAiProvider` and the grounding checks with unit fixtures                                                                                               | With `GEMINI_API_KEY` on Rumpty: prepare an application, write each draft kind, review removed statements                  |
+| Signed-in browser tests of `/app/applications` and `/app/applications/[id]` (tabs, edit, approval cards, Autopilot switch) at desktop/tablet/mobile widths                                                                                                          | No headless browser and no live Auth; pages are type-checked, built, server-render tested (`applications.test.ts`) and every API they call is covered by route tests; signed-out gating smoke-tested in CI                      | Playwright in CI (M12 at the latest), or with the live project                                                             |
+| Worker running the Application/Communication specialists end to end on Rumpty with a live AI key                                                                                                                                                                    | Covered by DB integration tests calling the runners with a scripted provider; no deployed worker run                                                                                                                            | After the migration is applied and the key is set                                                                          |
 
 ## Not implemented yet (by milestone)
 
@@ -84,12 +88,36 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   `ai_usage_events`); scheduled discovery from `discoveryFrequency` (runs are manual or requested by
   the agent; scheduling comes with M10); AI-written company research (notes are search results with
   their URLs, unverified); more search providers; expiring/closing stale listings; applying (M9).
-- **M9** Application drafting and approvals.
+- **M9 (in review):** applications per opportunity with the CV version used, grounded AI drafts
+  (CV tailoring, cover letter, answers, outreach and follow-up messages), user edits, approvals with
+  Autopilot, tracking, Application/Communication specialists. Not in M9 by design: **sending or
+  submitting anything** (approvals stay `execution_status = 'not_started'`; M10 executes them and
+  must re-check the approval, hashes and Autopilot conditions in the execution transaction); a
+  tailored **CV file** (PDF/DOCX) — tailoring is recommendations, a tailored summary, highlights and
+  gaps, never an edited CV; reading application questions from the listing automatically (the user
+  pastes them); AI-assisted matching (still rule-based); deleting applications (withdraw instead, so
+  approvals stay on record); recipient email discovery (addresses are typed by the user).
 - **M10** OAuth integrations, email, more job types and cancellation on the M7 Postgres queue.
 - **M11** Credit ledger, plans, payments.
 - **M12** Analytics, monitoring, security review, launch readiness.
 
 ## Known gaps
+
+- **M9:** grounding is deterministic and conservative: numbers must appear in the cited sources,
+  skills anywhere in the user's records, capitalised names in the records or the opening's
+  title/company/location. Paraphrased but true statements can be removed (they are listed with the
+  reason), and a true-sounding claim that cites a real but unrelated record and uses no number,
+  listed skill or name can pass — the user reviews every draft before approving.
+- **M9:** application drafts run inside the HTTP request (one AI call, 60 s timeout); the
+  specialists run them in the worker. A crashed request leaves a `started` usage row that blocks that
+  application's drafts for at most 2 minutes (`application_ai_busy`).
+- **M9:** the Autopilot daily cap counts every approval granted for the campaign in the last 24 h
+  (by a person or automatically), which can only make Autopilot ask more often, never less.
+- **M9:** the Application/Communication specialists write through the member functions as the
+  requesting member (same checks, limits and audit as the UI), not through lease-bound worker
+  functions.
+- **M9:** the "Opportunities" nav item is still a placeholder; opportunities live on each campaign
+  page (unchanged in M9).
 
 - **Landing / UI refresh (2026-12-27):** no browser-level visual or Playwright tests (the repo has
   no Playwright/RTL setup; landing and primitives are covered by server-render tests). Dark mode

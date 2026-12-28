@@ -10,7 +10,6 @@ type Props = { params: Promise<{ section: string }> };
 
 const ICONS: Record<SectionSlug, IconName> = {
   opportunities: 'search',
-  applications: 'send',
   integrations: 'plug',
   billing: 'card',
 };
