@@ -82,9 +82,9 @@ describe('API router', () => {
     expect((await call('GET', '/api/health/live')).body.data).toEqual({ status: 'up' });
   });
 
-  it('keeps the contract: the 67 data routes the Next.js app served before the move', () => {
+  it('keeps the contract: the 67 data routes served before the move plus 12 M9 routes', () => {
     // Sign-up, sign-in and sign-out (3 routes) stay in the web app.
-    expect(API_ROUTES).toHaveLength(67);
+    expect(API_ROUTES).toHaveLength(79);
   });
 
   it('has no duplicate method + path pairs', () => {

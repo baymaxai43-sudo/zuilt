@@ -647,6 +647,75 @@ ends `not_configured`.
 
 Body `{ status: new|shortlisted|dismissed }` → `200 { opportunity: Opportunity }`. Audited.
 
+## Applications and approvals (M9)
+
+Routes in `packages/api/src/routes/application-routes.ts` (verified bearer token, membership first,
+strict JSON bodies, same-origin writes; reasons in `@zuilt/applications` `errors.ts`). Approving
+records authorisation only — **nothing is sent or submitted outside ZUILT in this version**.
+
+### `GET /api/workspaces/:workspaceId/applications?filter=active|closed|all&campaignId=`
+
+`{ applications: ApplicationSummary[] }` — stage, opportunity summary, CV label, latest version of
+each draft kind, pending approval count. Waiting-for-approval first.
+
+### `GET /api/workspaces/:workspaceId/approvals?filter=pending|all`
+
+`{ approvals: ApprovalView[] }` with opportunity title, company and campaign name; `canDecide` says
+whether the viewer may approve/reject/cancel (owners/admins any, members their own requests).
+
+### `POST /api/workspaces/:workspaceId/campaigns/:campaignId/applications`
+
+Body `{ opportunityId, cvId? }` → `201 { application }`. Defaults to the campaign's primary CV and
+records its current version; a `new` opportunity becomes `shortlisted`. `409 application_exists`,
+`409 campaign_archived`, `404 cv_not_found` (CV not selected for the campaign), `409 cv_not_ready`.
+
+### `GET | PATCH /api/workspaces/:workspaceId/applications/:applicationId`
+
+`GET` → `ApplicationDetail`: application, opportunity, campaign (with automation), latest draft of
+each kind (content, body, `contentSha256`, grounding report), every version (no content), approvals,
+history events, `approvalPreview` per action, `capabilities { aiConfigured, externalExecution:
+false }`. `PATCH { notes }` saves tracking notes.
+
+### `PUT /api/workspaces/:workspaceId/applications/:applicationId/cv`
+
+`{ cvId }` — must be one of the campaign's CVs with a finished upload. Supersedes open approvals.
+
+### `POST /api/workspaces/:workspaceId/applications/:applicationId/documents/generate`
+
+Body `{ kind, instructions?, questions? (answers only, 1–10), channel?, recipientName? (messages
+only) }` → `201 { document }`. One AI call through `@zuilt/ai`, recorded in `ai_usage_events`
+(feature `application_document`); **rate limited** in SQL: `429 application_ai_rate_limited` (5 a
+minute / 40 a day per member per workspace), `429 workspace_application_ai_rate_limited` (200 a
+day), `409 application_ai_busy`. `503 ai_not_configured` (nothing written),
+`409 profile_incomplete` (no provided/verified information in scope), `502 ungrounded_output` /
+`ai_invalid_output` / `ai_failed` (nothing saved). Statements that fail grounding are removed and
+listed in `document.grounding.removed`.
+
+### `POST /api/workspaces/:workspaceId/applications/:applicationId/documents`
+
+Body `{ kind, text }` → `201 { document }` — a person's own version (`user_edited`, warnings only).
+Supersedes open approvals that cover this kind.
+
+### `POST /api/workspaces/:workspaceId/applications/:applicationId/approvals`
+
+Body `{ actionType: submit_application | send_email | send_message | send_followup, destination? }`
+→ `201 { approval }`. Destination defaults to the listing's application link for submissions; emails
+need an address the user typed (`422 invalid_destination`). Covers the latest cover letter and
+answers (submission) or the outreach / follow-up message (`409 document_missing`). Ask first →
+`status: pending`; Autopilot (limited/full, conditions in architecture §11g) → `status: approved`,
+`authorizationKind: automation_*`. `409 approval_exists` while one is open for the same action.
+
+### `POST /api/workspaces/:workspaceId/applications/:applicationId/stage`
+
+Body `{ stage: applied | interviewing | offer | hired | not_selected | withdrawn, note? }`.
+`409 invalid_stage_transition`. Applied/withdrawn cancel open approvals.
+
+### `POST /api/workspaces/:workspaceId/approvals/:approvalId/decision` · `…/cancel`
+
+`{ decision: approve | reject, note? }` → `{ approval }`; `403 forbidden` (member deciding someone
+else's), `409 approval_closed`, `409 campaign_not_active` (approve only). `cancel` takes `{}` and
+withdraws a pending or approved-not-executed approval.
+
 ### `POST /api/session/active-workspace` (web)
 
 Body `{ workspaceId: uuid | null }` → `200 { activeWorkspaceId }`. Stores (or clears) the httpOnly

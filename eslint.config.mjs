@@ -56,6 +56,7 @@ export default tseslint.config(
             })),
             ...[
               '@zuilt/agent',
+              '@zuilt/applications',
               '@zuilt/campaigns',
               '@zuilt/identity',
               '@zuilt/opportunities',

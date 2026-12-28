@@ -56,22 +56,25 @@ export type ExternalActionType = (typeof EXTERNAL_ACTION_TYPES)[number];
 
 export const AUTOMATION_DAILY_CAP_MAX = 100;
 
+/** Whether approvals are granted automatically ("Autopilot") for this mode. */
+export const isAutopilot = (mode: AutomationMode): boolean => mode !== 'approval_required';
+
 export const AUTOMATION_MODE_COPY: Record<AutomationMode, { label: string; description: string }> =
   {
     approval_required: {
-      label: 'Ask before every external action',
+      label: 'Ask first',
       description:
-        'ZUILT prepares emails and applications, but nothing is sent or submitted until you approve it. Recommended.',
+        'Ask before every external action. ZUILT prepares emails and applications, but nothing is sent or submitted until you approve it. Recommended.',
     },
     limited: {
-      label: 'Automate within limits',
+      label: 'Autopilot within limits',
       description:
-        'ZUILT may send or submit only the action types you allow, only to the destinations you list, and never more than your daily cap. Everything else still waits for your approval.',
+        'Approvals are granted automatically only for the action types you allow, only to the destinations you list, and never more than your daily cap. Everything else still waits for your approval. Every automatic approval is recorded in the audit log.',
     },
     full: {
-      label: 'Fully automated',
+      label: 'Autopilot',
       description:
-        'ZUILT’s agents may send emails, messages and follow-ups and submit applications on your behalf without asking first. They act as you, to employers you have not reviewed, and sent messages cannot be unsent. Only owners and admins can turn this on.',
+        'Approvals are granted automatically without asking you first: ZUILT’s agents may send emails, messages and follow-ups and submit applications on your behalf. They act as you, to employers you have not reviewed, and sent messages cannot be unsent. Every automatic approval is recorded in the audit log. Only owners and admins can turn Autopilot on; anyone can switch back to asking first.',
     },
   };
 
@@ -185,7 +188,8 @@ export function destinationHost(destination: string | null | undefined): string 
   if (!destination) return null;
   const value = destination.trim().toLowerCase();
   if (!value) return null;
-  if (/^[^@\s]+@[^@\s]+$/.test(value)) return value.split('@')[1]!.replace(/\.$/, '') || null;
+  // An email address (a URL with user info, e.g. https://user@host/path, is not one).
+  if (/^[^@\s/:]+@[^@\s/:]+$/.test(value)) return value.split('@')[1]!.replace(/\.$/, '') || null;
   try {
     const url = new URL(value.includes('://') ? value : `https://${value}`);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;

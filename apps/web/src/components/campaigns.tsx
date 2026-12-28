@@ -207,9 +207,10 @@ function AutomationFields({
       })}
       {mode === 'full' ? (
         <Alert tone="error">
-          Fully automated means ZUILT will contact employers and submit applications as you, without
-          showing you each one first. Sent emails and submitted applications cannot be taken back.
-          You can switch back to asking first at any time.
+          Autopilot grants approvals automatically: ZUILT will contact employers and submit
+          applications as you, without showing you each one first. Sent emails and submitted
+          applications cannot be taken back. Every automatic approval is written to the audit log,
+          and you can switch back to asking first at any time.
         </Alert>
       ) : null}
       {mode === 'limited' ? (
@@ -519,7 +520,8 @@ export function CampaignForm({
           />
         </div>
         <p className="text-xs text-muted">
-          Opportunity discovery arrives in milestone M8; until then this is saved but nothing runs.
+          Saved for later: scheduled discovery is not available yet. Use “Find opportunities” on the
+          campaign to search now.
         </p>
       </Section>
 

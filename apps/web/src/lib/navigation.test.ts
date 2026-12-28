@@ -28,6 +28,14 @@ describe('main navigation (spec §4.2)', () => {
     }
   });
 
+  it('Applications is built (M9) and no longer a placeholder', () => {
+    expect(NAV_ITEMS.find((i) => i.label === 'Applications')).toMatchObject({
+      href: '/app/applications',
+      available: true,
+    });
+    expect(isSectionSlug('applications')).toBe(false);
+  });
+
   it('accepts known section slugs only', () => {
     expect(isSectionSlug('opportunities')).toBe(true);
     for (const bad of [

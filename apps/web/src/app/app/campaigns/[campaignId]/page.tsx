@@ -6,6 +6,8 @@ import type { CampaignContextBundle } from '@zuilt/campaigns';
 import { AUTOMATION_MODE_COPY } from '@zuilt/campaigns/model';
 import type { CvView } from '@zuilt/identity';
 import type { CampaignOpportunities } from '@zuilt/opportunities';
+import type { ApplicationSummary } from '@zuilt/applications';
+import { AutopilotBanner } from '@/components/applications';
 import { uuidParam } from '@zuilt/workspaces/schemas';
 import { CampaignStatusBadge, targetLine } from '@/components/campaign-card';
 import {
@@ -58,10 +60,16 @@ export default async function CampaignPage({ params }: Props) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
     throw error;
   }
-  const [{ cvs }, opportunities] = await Promise.all([
+  const [{ cvs }, opportunities, { applications }] = await Promise.all([
     backendData<{ cvs: CvView[] }>(`${ws}/cvs`),
     backendData<CampaignOpportunities>(`${ws}/campaigns/${parsed.data}/opportunities`),
+    backendData<{ applications: ApplicationSummary[] }>(
+      `${ws}/applications?filter=all&campaignId=${parsed.data}`,
+    ),
   ]);
+  const applicationsByOpportunity = Object.fromEntries(
+    applications.map((a) => [a.opportunity.id, { id: a.id, stage: a.stage }]),
+  );
   const { campaign: c } = bundle;
 
   return (
@@ -94,6 +102,14 @@ export default async function CampaignPage({ params }: Props) {
           {c.automation.setAt ? ` · set ${c.automation.setAt.slice(0, 10)}` : ''}
         </p>
       </div>
+      {c.status !== 'archived' ? (
+        <AutopilotBanner
+          workspaceId={active.workspaceId}
+          campaignId={c.id}
+          mode={c.automation.mode}
+          canChange
+        />
+      ) : null}
       {c.status === 'archived' ? (
         <Alert tone="info">This campaign is archived and read-only. Restore it to change it.</Alert>
       ) : null}
@@ -104,7 +120,8 @@ export default async function CampaignPage({ params }: Props) {
         </h2>
         <p className="mb-4 mt-1 text-sm text-muted">
           Real openings found for this campaign, each with the link it came from and when it was
-          retrieved. Scores are rule-based estimates from the listing text, not guarantees.
+          retrieved. Scores are rule-based estimates from the listing text, not guarantees. Prepare
+          an application to get tailored drafts.
         </p>
         <CampaignOpportunitiesPanel
           workspaceId={active.workspaceId}
@@ -112,6 +129,7 @@ export default async function CampaignPage({ params }: Props) {
           initial={opportunities}
           canSearch={c.status === 'active'}
           canEdit={c.permissions.canEdit}
+          applications={applicationsByOpportunity}
         />
       </Card>
 

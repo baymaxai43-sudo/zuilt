@@ -1,3 +1,4 @@
+import type { AiProvider } from '@zuilt/ai';
 import { getCampaignContext } from '@zuilt/campaigns';
 import type { Sql, UserActor } from '@zuilt/db';
 import { getProfile, listCvs, listPortfolio, type CvView } from '@zuilt/identity';
@@ -9,6 +10,10 @@ import {
   UnconfiguredSearchProvider,
   type OpportunityDeps,
 } from '@zuilt/opportunities';
+import {
+  createApplicationSpecialist,
+  createCommunicationSpecialist,
+} from './application-specialists';
 import { assessConversation, getConversation } from './service';
 import type { SpecialistName } from './specialists';
 
@@ -383,10 +388,15 @@ export const runMatchingSpecialist: SpecialistRunner = async (input) => {
   };
 };
 
-/** The full runner set, wired to the deployment's search provider and page fetcher. */
+/**
+ * The full runner set, wired to the deployment's search provider, page fetcher and AI
+ * provider (application drafts; null = drafts are reported as not configured).
+ */
 export function createSpecialistRunners(
   deps: OpportunityDeps,
+  options: { ai?: AiProvider | null } = {},
 ): Partial<Record<SpecialistName, SpecialistRunner>> {
+  const ai = options.ai ?? null;
   return {
     context: runContextSpecialist,
     cv_intelligence: runCvIntelligenceSpecialist,
@@ -394,6 +404,8 @@ export function createSpecialistRunners(
     discovery: createDiscoverySpecialist(deps),
     research: createResearchSpecialist(deps),
     matching: runMatchingSpecialist,
+    application: createApplicationSpecialist(ai),
+    communication: createCommunicationSpecialist(ai),
   };
 }
 

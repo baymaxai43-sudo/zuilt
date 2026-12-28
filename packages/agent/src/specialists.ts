@@ -138,12 +138,13 @@ export const SPECIALISTS: readonly SpecialistDefinition[] = [
     label: 'Application',
     responsibility: 'Prepares grounded application materials.',
     inputs: 'A validated opportunity plus the selected CV.',
-    outputs: 'Drafts only; submitting requires the campaign’s automation permission.',
+    outputs:
+      'Draft applications for shortlisted openings with grounded CV tailoring and cover letters; submitting requires approval or the campaign’s Autopilot.',
     permission: 'draft_only',
     toolAccess: [],
     failureHandling: ISOLATED,
     contextBoundary: 'One campaign.',
-    runnable: false,
+    runnable: true,
     milestone: 'M9',
   },
   {
@@ -151,12 +152,13 @@ export const SPECIALISTS: readonly SpecialistDefinition[] = [
     label: 'Communication',
     responsibility: 'Drafts professional emails and messages.',
     inputs: 'The user’s objective plus verified identity context.',
-    outputs: 'Drafts only; sending requires the campaign’s automation permission.',
+    outputs:
+      'Grounded outreach message drafts for applications being prepared; sending requires approval or the campaign’s Autopilot.',
     permission: 'draft_only',
     toolAccess: [],
     failureHandling: ISOLATED,
     contextBoundary: 'One campaign.',
-    runnable: false,
+    runnable: true,
     milestone: 'M9',
   },
   {

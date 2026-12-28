@@ -1,0 +1,29 @@
+{
+  "name": "@zuilt/applications",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./model": "./src/model.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zuilt/ai": "workspace:*",
+    "@zuilt/campaigns": "workspace:*",
+    "@zuilt/db": "workspace:*",
+    "@zuilt/errors": "workspace:*",
+    "@zuilt/identity": "workspace:*",
+    "@zuilt/opportunities": "workspace:*",
+    "@zuilt/workspaces": "workspace:*",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

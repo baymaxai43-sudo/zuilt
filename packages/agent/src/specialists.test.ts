@@ -52,6 +52,8 @@ describe('M7 specialist registry', () => {
       'portfolio',
       'cv_intelligence',
       'matching',
+      'application',
+      'communication',
     ]);
     expect(Object.keys(SPECIALIST_RUNNERS).sort()).toEqual([...runnable].sort());
     expect(SPECIALISTS.filter((s) => !s.runnable).every((s) => s.milestone !== 'M7')).toBe(true);
@@ -112,17 +114,20 @@ describe('M7 task routing', () => {
   });
 
   it('plans queue runnable specialists and mark later-milestone ones unavailable', () => {
-    expect(specialistPlan(['context', 'discovery', 'application'])).toEqual([
+    expect(specialistPlan(['context', 'discovery', 'application', 'follow_up'])).toEqual([
       { specialist: 'context', status: 'queued' },
       { specialist: 'discovery', status: 'queued' },
-      { specialist: 'application', status: 'unavailable' },
+      { specialist: 'application', status: 'queued' },
+      { specialist: 'follow_up', status: 'unavailable' },
     ]);
   });
 
   it('tells the model what runs in the background and what it must not claim', () => {
-    const text = workPlanForPrompt(['context', 'discovery', 'application', 'communication']);
-    expect(text).toContain('running in the background after this reply: Context, Discovery');
-    expect(text).toContain('NOT available in this version: Application, Communication');
+    const text = workPlanForPrompt(['context', 'discovery', 'application', 'follow_up']);
+    expect(text).toContain(
+      'running in the background after this reply: Context, Discovery, Application',
+    );
+    expect(text).toContain('NOT available in this version: Follow-up');
     expect(workPlanForPrompt(['context'])).toContain('nothing requested is unavailable');
   });
 });

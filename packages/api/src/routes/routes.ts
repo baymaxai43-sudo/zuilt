@@ -36,6 +36,7 @@ import {
 } from '@zuilt/workspaces';
 import { createApiRoute, readJson, type ApiContext, type RouteParams } from '../handler';
 import { createAgentRoutes } from './agent-routes';
+import { createApplicationRoutes } from './application-routes';
 import { createCampaignRoutes } from './campaign-routes';
 import { createIdentityRoutes } from './identity-routes';
 import { createOpportunityRoutes } from './opportunity-routes';
@@ -103,7 +104,10 @@ export function createRoutes(services: ApiServices) {
     ...createCampaignRoutes(services),
     // ---- M6: central agent (agent-routes.ts) ----
     ...createAgentRoutes(services),
+    // ---- M8: opportunities (opportunity-routes.ts) ----
     ...createOpportunityRoutes(services),
+    // ---- M9: applications and approvals (application-routes.ts) ----
+    ...createApplicationRoutes(services),
 
     // ---- Current user ----------------------------------------------------------
     me: route(async (ctx) => {
