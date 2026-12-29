@@ -92,3 +92,18 @@ export type ApplicationFilter = (typeof APPLICATION_FILTERS)[number];
 
 export const APPROVAL_FILTERS = ['pending', 'all'] as const;
 export type ApprovalFilter = (typeof APPROVAL_FILTERS)[number];
+
+/** M10: schedule a follow-up email. scheduledFor is an ISO date-time with an offset. */
+export const scheduleFollowUpInput = z
+  .object({
+    recipient: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(320)
+      .regex(/^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+\.[^@\s<>"(),;:]+$/, 'Enter an email address'),
+    scheduledFor: z.iso.datetime({ offset: true, error: 'Choose a date and time' }),
+    note: multiline(1000).nullish(),
+  })
+  .strict();
+export type ScheduleFollowUpInput = z.output<typeof scheduleFollowUpInput>;

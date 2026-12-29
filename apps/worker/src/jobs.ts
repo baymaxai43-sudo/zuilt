@@ -26,12 +26,25 @@ export interface JobHandler<TPayload = unknown> {
   handle(job: ClaimedJob<TPayload>, ctx: JobContext): Promise<void>;
 }
 
+export interface RecoveryReport {
+  requeued: number;
+  deadLettered: number;
+  sendsMarkedUnknown: number;
+}
+
 export interface JobSource {
   readonly name: string;
   /** Claim up to `limit` runnable jobs. Must never hand the same job to two workers. */
   claim(limit: number): Promise<ClaimedJob[]>;
   complete(job: ClaimedJob): Promise<void>;
   fail(job: ClaimedJob, error: unknown): Promise<void>;
+  /**
+   * Extend the job's lease while it runs (M10). False when the lease is no longer this
+   * worker's: the job is aborted. Sources without leases omit it.
+   */
+  heartbeat?(job: ClaimedJob): Promise<boolean>;
+  /** Recover work a crashed or restarted worker left behind (run once on start, M10). */
+  recover?(): Promise<RecoveryReport>;
 }
 
 /** Used until the durable queue exists. Yields nothing; never fabricates work. */

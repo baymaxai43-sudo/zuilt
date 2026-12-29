@@ -153,6 +153,17 @@ export const API_ROUTES: ReadonlyArray<readonly [HttpMethod, string, keyof Route
   ['POST', '/api/workspaces/:workspaceId/applications/:applicationId/stage', 'setApplicationStage'],
   ['POST', '/api/workspaces/:workspaceId/approvals/:approvalId/decision', 'decideApproval'],
   ['POST', '/api/workspaces/:workspaceId/approvals/:approvalId/cancel', 'cancelApproval'],
+  // Integrations and follow-ups (M10). The callback is Google's redirect target (no bearer).
+  ['GET', '/api/integrations/gmail/callback', 'gmailCallback'],
+  ['GET', '/api/workspaces/:workspaceId/integrations', 'getIntegrations'],
+  ['POST', '/api/workspaces/:workspaceId/integrations/gmail/connect', 'connectGmail'],
+  ['POST', '/api/workspaces/:workspaceId/integrations/gmail/disconnect', 'disconnectGmail'],
+  [
+    'POST',
+    '/api/workspaces/:workspaceId/applications/:applicationId/follow-ups',
+    'scheduleFollowUp',
+  ],
+  ['POST', '/api/workspaces/:workspaceId/follow-ups/:followUpId/cancel', 'cancelFollowUp'],
   // Central agent and Activity (M6, M7)
   ['GET', '/api/workspaces/:workspaceId/agent/status', 'agentStatus'],
   ['GET', '/api/workspaces/:workspaceId/agent/executions', 'listAgentExecutions'],

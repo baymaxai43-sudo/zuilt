@@ -245,8 +245,8 @@ function AutomationFields({
         </div>
       ) : null}
       <p className="text-xs text-muted">
-        Preparing drafts never needs approval. Until the approvals and execution milestones ship,
-        ZUILT does not send or submit anything; this setting is recorded so it applies from then.
+        Preparing drafts never needs approval. This setting decides whether emails ZUILT sends from
+        your Gmail (outreach, follow-ups, emailed applications) wait for a person first.
       </p>
     </div>
   );

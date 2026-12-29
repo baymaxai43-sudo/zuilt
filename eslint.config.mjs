@@ -59,6 +59,7 @@ export default tseslint.config(
               '@zuilt/applications',
               '@zuilt/campaigns',
               '@zuilt/identity',
+              '@zuilt/integrations',
               '@zuilt/opportunities',
               '@zuilt/workspaces',
             ].map((name) => ({

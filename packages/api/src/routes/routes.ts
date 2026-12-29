@@ -39,6 +39,7 @@ import { createAgentRoutes } from './agent-routes';
 import { createApplicationRoutes } from './application-routes';
 import { createCampaignRoutes } from './campaign-routes';
 import { createIdentityRoutes } from './identity-routes';
+import { createIntegrationRoutes } from './integration-routes';
 import { createOpportunityRoutes } from './opportunity-routes';
 import type { ApiServices } from '../services';
 import { requireUser, resolveActiveWorkspace } from '../session';
@@ -108,6 +109,8 @@ export function createRoutes(services: ApiServices) {
     ...createOpportunityRoutes(services),
     // ---- M9: applications and approvals (application-routes.ts) ----
     ...createApplicationRoutes(services),
+    // ---- M10: Gmail integration and follow-ups (integration-routes.ts) ----
+    ...createIntegrationRoutes(services),
 
     // ---- Current user ----------------------------------------------------------
     me: route(async (ctx) => {

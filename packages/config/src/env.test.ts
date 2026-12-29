@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError, isAppError } from '@zuilt/errors';
 import {
   configurationStatus,
+  decodeEncryptionKey,
+  GMAIL_ENV_VARS,
+  gmailConfiguration,
+  gmailStartupReport,
   corsAllowedOrigins,
   EnvValidationError,
   isDatabaseConfigured,
@@ -160,6 +164,7 @@ describe('loadServerEnv', () => {
       portfolioFetch: false,
       opportunitySearch: false,
       corsOrigins: false,
+      gmail: false,
     });
   });
 
@@ -263,5 +268,120 @@ describe('loadWebEnv', () => {
   it('still rejects secrets exposed through NEXT_PUBLIC_ variables', () => {
     const error = expectEnvError(() => loadWebEnv({ NEXT_PUBLIC_DATABASE_URL: FAKE_DB }));
     expect(error.issues.map((i) => i.variable)).toEqual(['NEXT_PUBLIC_DATABASE_URL']);
+  });
+});
+
+describe('gmailConfiguration (M10)', () => {
+  const key = Buffer.alloc(32, 7).toString('base64');
+  const full = {
+    GOOGLE_CLIENT_ID: '1234567890-abc.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'test-secret-not-real',
+    GOOGLE_OAUTH_REDIRECT_URI: 'https://api.zuilt.example/api/integrations/gmail/callback',
+    ENCRYPTION_KEY: key,
+  };
+
+  it('is not configured (and nothing else breaks) when variables are missing', () => {
+    const env = loadServerEnv({});
+    expect(gmailConfiguration(env)).toEqual({
+      status: 'not_configured',
+      missing: [...GMAIL_ENV_VARS],
+    });
+    const partial = loadServerEnv({ GOOGLE_CLIENT_ID: full.GOOGLE_CLIENT_ID });
+    const result = gmailConfiguration(partial);
+    expect(result.status).toBe('not_configured');
+    expect(configurationStatus(partial).gmail).toBe(false);
+  });
+
+  it('is configured with all four variables and decodes the key', () => {
+    const env = loadServerEnv(full);
+    const result = gmailConfiguration(env);
+    expect(result.status).toBe('configured');
+    if (result.status === 'configured') {
+      expect(result.encryptionKey.length).toBe(32);
+      expect(result.redirectUri).toBe(full.GOOGLE_OAUTH_REDIRECT_URI);
+    }
+    expect(configurationStatus(env).gmail).toBe(true);
+    // url-safe base64 is accepted too
+    expect(decodeEncryptionKey(key.replace(/\+/g, '-').replace(/\//g, '_'))?.length).toBe(32);
+  });
+
+  it('reports malformed values by name only, never their values', () => {
+    const env = loadServerEnv({
+      ...full,
+      ENCRYPTION_KEY: Buffer.alloc(16).toString('base64'),
+      GOOGLE_OAUTH_REDIRECT_URI: 'https://api.zuilt.example/oauth?x=1',
+    });
+    const result = gmailConfiguration(env);
+    expect(result.status).toBe('invalid');
+    if (result.status === 'invalid') {
+      expect(result.invalid.map((i) => i.variable).sort()).toEqual([
+        'ENCRYPTION_KEY',
+        'GOOGLE_OAUTH_REDIRECT_URI',
+      ]);
+      expect(JSON.stringify(result)).not.toContain(full.GOOGLE_CLIENT_SECRET);
+    }
+    expect(
+      gmailConfiguration(
+        loadServerEnv({ ...full, GOOGLE_OAUTH_REDIRECT_URI: 'https://api.zuilt.example/callback' }),
+      ).status,
+    ).toBe('invalid');
+    expect(decodeEncryptionKey('not base64!')).toBeNull();
+  });
+
+  it('requires https for the redirect in production', () => {
+    const env = loadServerEnv({
+      ...full,
+      GOOGLE_OAUTH_REDIRECT_URI: 'http://localhost:4000/api/integrations/gmail/callback',
+    });
+    expect(gmailConfiguration(env).status).toBe('configured');
+    expect(gmailConfiguration({ ...env, APP_ENV: 'production' }).status).toBe('invalid');
+  });
+
+  it('startup report: nothing set is quiet, partial or malformed is a clear warning, never a crash', () => {
+    expect(gmailStartupReport(loadServerEnv({}))).toMatchObject({
+      level: 'info',
+      configured: false,
+    });
+    const partial = gmailStartupReport(
+      loadServerEnv({ GOOGLE_CLIENT_ID: full.GOOGLE_CLIENT_ID, ENCRYPTION_KEY: key }),
+    );
+    expect(partial).toMatchObject({
+      level: 'warn',
+      configured: false,
+      missing: ['GOOGLE_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI'],
+    });
+    expect(partial.message).toContain('missing GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI');
+    const bad = gmailStartupReport(
+      loadServerEnv({
+        ...full,
+        ENCRYPTION_KEY: 'c2hvcnQ=',
+        GOOGLE_OAUTH_REDIRECT_URI: 'https://api.zuilt.example/oauth/callback',
+      }),
+    );
+    expect(bad.level).toBe('warn');
+    expect(bad.configured).toBe(false);
+    expect(bad.message).toContain('ENCRYPTION_KEY must be 32 bytes, base64-encoded');
+    expect(bad.message).toContain(
+      'GOOGLE_OAUTH_REDIRECT_URI must end with /api/integrations/gmail/callback',
+    );
+    for (const r of [partial, bad]) {
+      const text = JSON.stringify(r);
+      expect(text).not.toContain(full.GOOGLE_CLIENT_SECRET);
+      expect(text).not.toContain(full.GOOGLE_CLIENT_ID);
+      expect(text).not.toContain('c2hvcnQ=');
+    }
+  });
+
+  it('startup report: configured, and warns when APP_URL is not the web app', () => {
+    const ok = gmailStartupReport(loadServerEnv({ ...full, APP_URL: 'https://web.zuilt.example' }));
+    expect(ok).toEqual({ level: 'info', message: 'gmail sending configured', configured: true });
+    const backend = gmailStartupReport(
+      loadServerEnv({ ...full, APP_URL: 'https://api.zuilt.example' }),
+    );
+    expect(backend).toMatchObject({ level: 'warn', configured: true });
+    expect(backend.message).toContain('APP_URL points at the backend');
+    const local = gmailStartupReport(loadServerEnv(full));
+    expect(local).toMatchObject({ level: 'warn', configured: true });
+    expect(local.message).toContain('APP_URL is localhost');
   });
 });

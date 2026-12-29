@@ -10,12 +10,19 @@
  * CORS_ALLOWED_ORIGINS, bearer-token auth verified with Supabase) on PORT. With a
  * database it also runs the
  * poll loop on the durable Postgres queue (PostgresJobSource) with the M7 specialist
- * handler (M7–M9 specialists) and the M8 discovery handler; without one it idles on UnconfiguredJobSource
+ * handler (M7–M9 specialists), the M8 discovery handler and the M10 approval execution
+ * handler (approved emails sent with the member's Gmail, at most once; recovery of
+ * interrupted work on start, lease heartbeats); without one it idles on UnconfiguredJobSource
  * and says so. Search (Serper) and listing pages (Firecrawl) report "not configured"
  * without their keys; nothing is invented.
  */
 import { getAiProvider } from '@zuilt/ai';
-import { EnvValidationError, getServerEnv, isDatabaseConfigured } from '@zuilt/config';
+import {
+  EnvValidationError,
+  getServerEnv,
+  gmailStartupReport,
+  isDatabaseConfigured,
+} from '@zuilt/config';
 import { checkDatabase, closeSql, getSql, sqlProbe } from '@zuilt/db';
 import { createLogger, isLogLevel } from '@zuilt/logger';
 import { hostname } from 'node:os';
@@ -25,6 +32,7 @@ import {
   jobFailureReason,
 } from '@zuilt/agent';
 import { FirecrawlAdapter } from '@zuilt/identity';
+import { createApprovalExecutionJobHandler, gmailRuntimeFromEnv } from '@zuilt/integrations';
 import {
   createDiscoveryJobHandler,
   createListingPageFetcher,
@@ -58,8 +66,18 @@ async function main(): Promise<number> {
     bindings: { service: 'worker', appEnv: env.APP_ENV },
   });
 
+  // M10: say once, by variable name only, whether Gmail sending can run. A partial or
+  // malformed configuration is "not configured" (logged as a warning), never a crash.
+  const gmail = gmailStartupReport(env);
+  logger[gmail.level](gmail.message, {
+    configured: gmail.configured,
+    ...(gmail.missing ? { missing: gmail.missing } : {}),
+    ...(gmail.problems ? { problems: gmail.problems } : {}),
+  });
+
   let source: JobSource;
   const handlers: JobHandler[] = [];
+  const leaseSeconds = 300;
   if (isDatabaseConfigured(env)) {
     const sql = getSql(env, 'zuilt-worker');
     const db = await checkDatabase(sqlProbe(sql), {
@@ -71,7 +89,7 @@ async function main(): Promise<number> {
       sql,
       workerId: `${hostname()}:${process.pid}`.slice(0, 120),
       // Discovery opens several pages politely; leases outlast the longest specialist.
-      leaseSeconds: 300,
+      leaseSeconds,
       reasonFor: jobFailureReason,
     });
     const opportunityDeps: OpportunityDeps = {
@@ -97,6 +115,9 @@ async function main(): Promise<number> {
       }),
       createDiscoveryJobHandler({ sql, deps: opportunityDeps }),
     );
+    // M10: approved emails are sent with the requester's Gmail (send-only), at most once.
+    const gmailRuntime = gmailRuntimeFromEnv(env);
+    handlers.push(createApprovalExecutionJobHandler({ sql, gmail: () => gmailRuntime }));
   } else {
     logger.warn('DATABASE_URL is not set; the worker will idle (no job queue configured)');
     source = new UnconfiguredJobSource();
@@ -109,9 +130,12 @@ async function main(): Promise<number> {
     pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
     concurrency: env.WORKER_CONCURRENCY,
     shutdownTimeoutMs: env.WORKER_SHUTDOWN_TIMEOUT_MS,
+    // Extend leases well before they expire (three heartbeats per lease).
+    heartbeatIntervalMs: Math.floor((leaseSeconds * 1000) / 3),
   });
 
   if (process.argv.includes('--once')) {
+    await worker.recover();
     const started = await worker.tick();
     logger.info('single poll complete', { jobsStarted: started });
     await worker.stop();
