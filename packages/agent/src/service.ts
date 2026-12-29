@@ -174,7 +174,7 @@ const toClarification = (r: ClarificationRow): ClarificationView => ({
 async function loadConversations(
   tx: Tx,
   workspaceId: string,
-  opts: { conversationId?: string; campaignId?: string } = {},
+  opts: { conversationId?: string; campaignId?: string; limit?: number } = {},
 ): Promise<ConversationView[]> {
   const rows = await tx<ConversationRow[]>`
     select c.id, c.workspace_id, c.campaign_id, c.title, c.message_count, c.last_message_at,
@@ -185,7 +185,7 @@ async function loadConversations(
       ${opts.conversationId ? tx`and c.id = ${opts.conversationId}` : tx``}
       ${opts.campaignId ? tx`and c.campaign_id = ${opts.campaignId}` : tx``}
     order by coalesce(c.last_message_at, c.created_at) desc
-    limit 200`;
+    limit ${opts.limit ?? 200}`;
   return rows.map(toConversation);
 }
 
@@ -197,7 +197,7 @@ export async function listConversations(
   sql: Sql,
   actor: UserActor,
   workspaceId: string,
-  opts: { campaignId?: string } = {},
+  opts: { campaignId?: string; limit?: number } = {},
 ): Promise<ConversationView[]> {
   await requireMembership(sql, actor, workspaceId);
   return agentCall(sql, actor, (tx) => loadConversations(tx, workspaceId, opts));

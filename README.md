@@ -1,9 +1,15 @@
 # ZUILT
 
+> **Since 2026-12-29 ZUILT is one chat.** The member says what they want and the assistant does
+> the work in the same thread. The CV Library, Campaigns, Opportunities, Applications and Activity
+> pages were removed (their URLs redirect to the chat; data and API stay). See
+> [docs/product-flow.md](docs/product-flow.md). The milestone notes below describe how each part was
+> built.
+
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — Milestones M1–M8 done; M9 (Application Intelligence and Approvals) in review; next: M10 (Integrations and Durable Execution).**
+> **Status: in development — M1–M10 and the personal-assistant agent are merged; the one-flow chat upgrade (phases 1–2) is in progress; next: M11 (credits, plans and payments).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,

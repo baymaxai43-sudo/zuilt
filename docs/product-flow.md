@@ -1,0 +1,69 @@
+# Product flow: one chat
+
+Since 2026-12-29 ZUILT is a single chat. The member says what they want; the assistant does the work
+and reports back in the same thread. There are no separate pages for CVs, campaigns,
+opportunities, applications or activity. This page describes what a member sees and where the old
+pages' jobs went.
+
+## What the member sees
+
+**Sidebar** (left on desktop, a drawer from the ☰ button on phones and tablets):
+
+- **New chat** — an empty chat.
+- **Recent chats** — the member's own chats, newest first. A green dot marks a chat whose reply is
+  being written right now. Tap one to reopen it.
+- **Settings** — workspace settings (name, members, assistant memory) and **Integrations** (Gmail).
+- **Billing** — plan status (early access: nothing is charged).
+- Workspace switcher, the signed-in email and Sign out.
+
+On phones the top bar has the menu button (recent chats, settings) and a **New chat** button beside
+it.
+
+**An empty chat** shows one heading, one line of explanation, four starter prompts (one click sends
+them) and the composer.
+
+**The composer** is a roomy box: Enter sends, Shift+Enter adds a line, the round button sends; while
+a reply is being written it becomes **Stop**.
+
+**A reply** appears in three steps, with nothing else on screen:
+
+1. Immediately after sending, one quiet status line: "Reading your profile…", then "Thinking…" (or
+   what it is looking up, e.g. "Your campaigns…").
+2. The reply text streams in, replacing the status line.
+3. If the assistant wants to change something (create a campaign, draft, etc.) and the campaign is
+   not on Autopilot, a small card with **Confirm** / **Not now** appears under the reply. Confirm
+   shows "Working…" at once; afterwards the card shrinks to one line saying what happened.
+
+Not shown any more: work-plan and progress cards, "See all activity", context/check lists,
+clarification cards, suggestion review rows, memory chips, tool chips, "based on N records" notes,
+"statements left out" notes. The data behind them is still stored.
+
+**Reloading or leaving mid-reply** does not stop the reply: it finishes on the server. Reopening the
+chat shows "Still writing the reply…" and the reply appears when it is saved. Only **Stop** cancels.
+
+**If a chat cannot be read** in time on the server, the page still opens and the browser loads it,
+with a "Try again" button — never an error page.
+
+## Removed pages and where their jobs went
+
+| Old page                       | Old URL now goes to          | Where the job happens now                                                |
+| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------ |
+| Overview                       | `/app/agent`                 | The chat is the home page.                                               |
+| CV Library (and Profile)       | `/app/agent`                 | In the chat. Attaching a CV in the composer arrives in the next phase.   |
+| Campaigns (list, new, detail)  | `/app/agent`                 | Say what you want in a chat; the assistant creates/updates the campaign. |
+| Opportunities                  | `/app/agent`                 | Ask in the chat ("find …"); results are reported in the chat.            |
+| Applications (list, detail)    | `/app/agent`                 | Drafts and approvals are handled through the chat.                       |
+| Activity                       | `/app/agent`                 | Background work reports in the chat; there is no separate feed.          |
+| Integrations (nav placeholder) | `/app/settings/integrations` | Settings → Integrations (Gmail).                                         |
+
+The tables, services and API routes behind these pages are unchanged, so the assistant's tools and
+the background worker keep using them.
+
+## Speed targets
+
+- First visible text after sending: a status line within ~1 s of the server receiving the message,
+  first reply words in a few seconds (lowered model thinking, opening reads in parallel, the thread
+  summary written after the reply instead of before).
+- First paint of a page: the new-chat page reads nothing but the signed-in user; the recent-chats
+  list loads after paint; the API trusts a verified sign-in token for a minute instead of asking the
+  auth server on every call; the backend is woken by any page load and by a 10-minute health ping.

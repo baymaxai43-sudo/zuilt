@@ -72,6 +72,28 @@ export interface GenerateRequest {
   maxOutputTokens?: number;
   /** Abort long generations (e.g. worker shutdown). */
   signal?: AbortSignal;
+  /**
+   * How much the model may think before answering. `low` keeps interactive chat fast
+   * (the default thinking of recent models can add tens of seconds before the first
+   * word). Omitted: the model's own default.
+   */
+  thinking?: 'low';
+}
+
+/**
+ * The provider's thinking settings for a model, or null when the model has none we know
+ * how to lower. 2.5 models take a token budget (Flash/Flash-Lite can turn it off, Pro
+ * needs at least 128); newer models take a thinking level.
+ */
+export function thinkingConfigFor(model: string, thinking: 'low'): Record<string, unknown> | null {
+  void thinking;
+  const m = model.toLowerCase();
+  if (!m.startsWith('gemini-')) return null;
+  if (/^gemini-(1\.|2\.0)/.test(m)) return null;
+  if (m.startsWith('gemini-2.5')) {
+    return m.includes('pro') ? { thinkingBudget: 128 } : { thinkingBudget: 0 };
+  }
+  return { thinkingLevel: 'low' };
 }
 
 export interface GenerateResult {
@@ -377,6 +399,9 @@ export class GeminiProvider implements AiProvider {
         ...(request.responseSchema
           ? { responseMimeType: 'application/json', responseSchema: request.responseSchema }
           : {}),
+        ...(request.thinking && thinkingConfigFor(this.model, request.thinking)
+          ? { thinkingConfig: thinkingConfigFor(this.model, request.thinking) }
+          : {}),
       },
     };
     if (system.length > 0) body.systemInstruction = { parts: [{ text: system.join('\n\n') }] };
@@ -421,6 +446,13 @@ export class GeminiProvider implements AiProvider {
     if (!response.ok) {
       // The body may echo the request; read it for nothing but discard it.
       await response.body?.cancel().catch(() => undefined);
+      const config = body.generationConfig as Record<string, unknown> | undefined;
+      if (response.status === 400 && config?.thinkingConfig) {
+        // This model does not accept the lowered thinking setting: ask again without it.
+        const { thinkingConfig: _dropped, ...rest } = config;
+        void _dropped;
+        return this.#post(method, { ...body, generationConfig: rest }, request);
+      }
       const reason =
         response.status === 429
           ? 'ai_rate_limited'

@@ -12,13 +12,7 @@ import { GroundingIndex } from '@zuilt/identity';
 import type { Logger } from '@zuilt/logger';
 import { selectQuestions, type Assessment } from '../assessment';
 import { renderContextForPrompt } from '../context';
-import {
-  addQuestions,
-  FAILURE_COPY,
-  failureReason,
-  workPlanForPrompt,
-  type TurnOutcome,
-} from '../engine';
+import { addQuestions, FAILURE_COPY, failureReason, type TurnOutcome } from '../engine';
 import { AI_NOT_CONFIGURED_COPY } from '../model';
 import { assessmentForPrompt } from '../prompt';
 import {
@@ -78,6 +72,8 @@ export interface AssistantDeps {
 
 export type AssistantEvent =
   | { type: 'start'; conversationId: string; userMessageId: string }
+  /** One quiet line saying what the assistant is doing right now (shown until text arrives). */
+  | { type: 'status'; text: string }
   | { type: 'delta'; text: string }
   | { type: 'tool'; name: string; label: string; status: 'running' | 'done' | 'failed' }
   | { type: 'action'; action: ActionView }
@@ -106,6 +102,8 @@ export const ASSISTANT_LIMITS = {
   toolResultChars: 8000,
   recentMessages: 12,
   historyChars: 12_000,
+  /** Memories put in the opening context (the most recent first). */
+  memoriesInPrompt: 40,
   /** Summarise once this many messages sit outside the recent window, unsummarised. */
   summarizeAfter: 12,
   replyMaxChars: 7000,
@@ -215,25 +213,55 @@ export async function runAssistantTurn(
   let calls = 0;
   let reply = '';
 
+  const t0 = Date.now();
+  const timings: Record<string, number> = {};
+  const mark = (phase: string) => {
+    timings[phase] = Date.now() - t0;
+  };
+  let summaryJob: { rows: HistoryRow[]; summary: string | null } | null = null;
+
   try {
+    // Everything the opening needs is read at once: the thread, the member's records,
+    // memory and (on a new chat) the briefing. The member's message is stored in the
+    // same round trip as the thread is read.
+    const isNew = conversation.messageCount === 0;
+    const historyAndStore = agentCall(deps.sql, deps.actor, async (tx) => {
+      const loaded = await loadHistory(tx, conversationId);
+      const userMessageId = await appendMessage(tx, conversationId, {
+        role: 'user',
+        kind: 'text',
+        content,
+        generatedBy: 'user',
+      });
+      return { loaded, userMessageId };
+    });
+    const reads = Promise.all([
+      assessConversation(deps.sql, deps.actor, conversation),
+      agentCall(deps.sql, deps.actor, (tx) =>
+        loadMemories(tx, workspaceId, ASSISTANT_LIMITS.memoriesInPrompt),
+      ),
+      isNew
+        ? buildBriefing(deps.sql, deps.actor, workspaceId, campaignId, now).catch(
+            (error: unknown): Briefing | null => {
+              deps.logger?.warn('briefing unavailable', { err: error });
+              return null;
+            },
+          )
+        : Promise.resolve(null),
+    ]);
+    // Never leave a rejected read unobserved while the store is awaited.
+    reads.catch(() => undefined);
     let loaded: { rows: HistoryRow[]; summary: string | null; through: number | null };
     let userMessageId: string;
     try {
-      ({ loaded, userMessageId } = await agentCall(deps.sql, deps.actor, async (tx) => {
-        const loaded = await loadHistory(tx, conversationId);
-        const userMessageId = await appendMessage(tx, conversationId, {
-          role: 'user',
-          kind: 'text',
-          content,
-          generatedBy: 'user',
-        });
-        return { loaded, userMessageId };
-      }));
+      ({ loaded, userMessageId } = await historyAndStore);
     } catch (error) {
       await finishUsage(deps, usageId, 'failed', 'storage_error', 0, tokens);
       throw error;
     }
+    mark('stored');
     emit({ type: 'start', conversationId, userMessageId });
+    emit({ type: 'status', text: 'Reading your profile…' });
 
     const track = (usage?: { inputTokens: number; outputTokens: number }) => {
       calls++;
@@ -246,60 +274,21 @@ export async function runAssistantTurn(
     ].join('\n');
 
     try {
-      const [{ context, assessment }, memories, briefing] = await Promise.all([
-        assessConversation(deps.sql, deps.actor, conversation),
-        agentCall(deps.sql, deps.actor, (tx) => loadMemories(tx, workspaceId, 100)),
-        buildBriefing(deps.sql, deps.actor, workspaceId, campaignId, now).catch(
-          (error: unknown): Briefing | null => {
-            deps.logger?.warn('briefing unavailable', { err: error });
-            return null;
-          },
-        ),
-      ]);
+      const [{ context, assessment }, memories, briefing] = await reads;
+      mark('context');
       const ruleQuestions = selectQuestions(assessment.questions);
 
-      // Long threads: keep the last messages verbatim, summarise the rest once it grows.
+      // Long threads: keep the last messages verbatim; the older part is summarised AFTER
+      // the reply (never on the way to the first word) and used from the next turn on.
       const recent = loaded.rows.slice(-ASSISTANT_LIMITS.recentMessages);
       const older = loaded.rows.slice(0, -ASSISTANT_LIMITS.recentMessages);
       const unsummarised = older.filter((m) => loaded.through === null || m.seq > loaded.through);
-      let summary = loaded.summary;
-      let summarisedNow = false;
-      if (needsSummary(unsummarised.length)) {
-        try {
-          const result = await deps.ai.generate({
-            messages: [
-              { role: 'system', content: SUMMARY_PROMPT },
-              {
-                role: 'user',
-                content: `${summary ? `EARLIER SUMMARY\n${summary}\n\n` : ''}CONVERSATION\n${transcript(unsummarised)}`,
-              },
-            ],
-            temperature: 0,
-            maxOutputTokens: 600,
-            signal,
-          });
-          track(result.usage);
-          const text = clip(result.text.trim(), 4000);
-          if (text) {
-            summary = text;
-            summarisedNow = true;
-            const through = unsummarised.at(-1)!.seq;
-            await agentCall(
-              deps.sql,
-              deps.actor,
-              (tx) => tx`select private.set_agent_conversation_summary(${conversationId},
-                ${text}, ${through})`,
-            );
-          }
-        } catch (error) {
-          if (isAiCancelled(error) || signal.aborted) throw error;
-          deps.logger?.warn('thread summary failed; using recent messages only', { err: error });
-        }
-      }
+      const summary = loaded.summary;
+      if (needsSummary(unsummarised.length)) summaryJob = { rows: unsummarised, summary };
 
       const contextText = renderContextForPrompt(context);
       const memoryText = renderMemoriesForPrompt(memories);
-      const briefingText = briefing ? renderBriefingForPrompt(briefing) : 'BRIEFING: unavailable';
+      const briefingText = briefing ? renderBriefingForPrompt(briefing) : '';
       const specialists = routeSpecialists(content);
       const messages: AiMessage[] = [
         {
@@ -315,8 +304,7 @@ export async function runAssistantTurn(
           role: 'system',
           content: `CONTEXT\n${contextText}\n\n${assessmentForPrompt(assessment, ruleQuestions)}`,
         },
-        { role: 'system', content: `${memoryText}\n\n${briefingText}` },
-        { role: 'system', content: workPlanForPrompt(specialists) },
+        { role: 'system', content: [memoryText, briefingText].filter(Boolean).join('\n\n') },
         ...(summary
           ? [
               {
@@ -326,7 +314,7 @@ export async function runAssistantTurn(
             ]
           : []),
         // Older messages not yet in the summary still go in (the character budget caps them).
-        ...historyMessages(summarisedNow ? recent : [...unsummarised, ...recent]),
+        ...historyMessages(summary ? recent : [...unsummarised, ...recent]),
         { role: 'user', content },
       ];
 
@@ -335,7 +323,7 @@ export async function runAssistantTurn(
       const toolsUsed: string[] = [];
       const actionIds: string[] = [];
       const memoryIds: string[] = [];
-      let reads = 0;
+      let lookups = 0;
       let memorySaves = 0;
       const toolCtx: AssistantToolContext & { logger?: Logger } = {
         sql: deps.sql,
@@ -392,13 +380,14 @@ export async function runAssistantTurn(
         }
         toolsUsed.push(tool.name);
         if (tool.kind === 'read') {
-          if (reads >= ASSISTANT_LIMITS.maxReadCallsPerTurn) {
+          if (lookups >= ASSISTANT_LIMITS.maxReadCallsPerTurn) {
             return JSON.stringify({
               error: 'too_many_lookups',
               note: 'Answer with what you have.',
             });
           }
-          reads++;
+          lookups++;
+          emit({ type: 'status', text: `${tool.label}…` });
           emit({ type: 'tool', name: tool.name, label: tool.label, status: 'running' });
           try {
             const parsed = tool.input.safeParse(call.args);
@@ -457,13 +446,26 @@ export async function runAssistantTurn(
         emit({ type: 'delta', text: delta });
       };
       let finished = false;
+      emit({ type: 'status', text: 'Thinking…' });
+      mark('model_start');
+      const firstText = (delta: string) => {
+        if (timings.first_text === undefined && delta.trim()) mark('first_text');
+        onText(delta);
+      };
       for (let round = 0; round < ASSISTANT_LIMITS.maxRounds && !finished; round++) {
         if (reply && !reply.endsWith('\n')) onText('\n\n');
         const before = reply;
         const result = await generateStreaming(
           deps.ai,
-          { messages, tools: declarations, maxOutputTokens: 2048, temperature: 0.3, signal },
-          onText,
+          {
+            messages,
+            tools: declarations,
+            maxOutputTokens: 2048,
+            temperature: 0.3,
+            thinking: 'low',
+            signal,
+          },
+          firstText,
         );
         track(result.usage);
         const requested = (result.toolCalls ?? []).slice(0, ASSISTANT_LIMITS.maxCallsPerRound);
@@ -497,8 +499,8 @@ export async function runAssistantTurn(
         if (reply && !reply.endsWith('\n')) onText('\n\n');
         const result = await generateStreaming(
           deps.ai,
-          { messages, maxOutputTokens: 2048, temperature: 0.3, signal },
-          onText,
+          { messages, maxOutputTokens: 2048, temperature: 0.3, thinking: 'low', signal },
+          firstText,
         );
         track(result.usage);
       }
@@ -539,8 +541,10 @@ export async function runAssistantTurn(
       });
       await addQuestions(deps, conversationId, messageId, ruleQuestions);
       await finishUsage(deps, usageId, 'succeeded', null, calls, tokens);
+      mark('done');
       deps.logger?.info('assistant turn completed', {
         conversationId,
+        timingsMs: timings,
         aiCalls: calls,
         tools: toolsUsed.length,
         actions: actionIds.length,
@@ -555,6 +559,8 @@ export async function runAssistantTurn(
         content: finalText,
         removedClaims: reviewed.removed,
       });
+      // Off the reply's path: the member already has the answer.
+      if (summaryJob) void summarise(deps, conversationId, summaryJob);
       return { conversation, outcome };
     } catch (error) {
       const cancelled = isAiCancelled(error) || signal.aborted;
@@ -606,6 +612,44 @@ export async function runAssistantTurn(
     }
   } finally {
     registry.end(conversationId, controller);
+  }
+}
+
+/** Summarise the older part of a long thread for the next turns (after the reply). */
+async function summarise(
+  deps: AssistantDeps,
+  conversationId: string,
+  job: { rows: HistoryRow[]; summary: string | null },
+) {
+  try {
+    const result = await deps.ai.generate({
+      messages: [
+        { role: 'system', content: SUMMARY_PROMPT },
+        {
+          role: 'user',
+          content: `${job.summary ? `EARLIER SUMMARY\n${job.summary}\n\n` : ''}CONVERSATION\n${transcript(job.rows)}`,
+        },
+      ],
+      temperature: 0,
+      maxOutputTokens: 600,
+      thinking: 'low',
+      signal: AbortSignal.timeout(60_000),
+    });
+    const text = clip(result.text.trim(), 4000);
+    if (!text) return;
+    const through = job.rows.at(-1)!.seq;
+    await agentCall(
+      deps.sql,
+      deps.actor,
+      (tx) => tx`select private.set_agent_conversation_summary(${conversationId},
+        ${text}, ${through})`,
+    );
+  } catch (error) {
+    if (!isAiCancelled(error)) {
+      deps.logger?.warn('thread summary failed; the next turn uses recent messages', {
+        err: error,
+      });
+    }
   }
 }
 

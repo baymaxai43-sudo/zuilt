@@ -8,8 +8,7 @@ import {
   type MemoryKind,
 } from '@zuilt/agent/model';
 import type { MemoryView } from '@zuilt/agent';
-import { api } from '@/lib/client/api';
-import { firstError } from './profile-editor';
+import { api, firstError } from '@/lib/client/api';
 import { Alert, Badge, Button } from './ui';
 
 const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });

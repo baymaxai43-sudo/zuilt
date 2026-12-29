@@ -72,7 +72,12 @@ export interface BackendCallOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
   session?: BackendSession;
+  /** Give up after this long (ms); the call then fails as UPSTREAM_ERROR. Default 15 s. */
+  timeoutMs?: number;
 }
+
+/** Default time a page waits for one API call. */
+export const BACKEND_TIMEOUT_MS = 15_000;
 
 /** One API call from the server. Returns the envelope; network failures become UPSTREAM_ERROR. */
 export async function backendCall<T>(
@@ -92,6 +97,7 @@ export async function backendCall<T>(
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       cache: 'no-store',
+      signal: AbortSignal.timeout(options.timeoutMs ?? BACKEND_TIMEOUT_MS),
     });
   } catch (error) {
     serverLogger().error('backend API unreachable', { path, err: error });

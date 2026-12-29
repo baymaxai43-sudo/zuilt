@@ -1,0 +1,19 @@
+name: Keep backend warm
+
+# Rumpty sleeps an idle service; a cold start makes the first page and the first chat
+# reply slow. One cheap GET /health every 10 minutes keeps it awake. Read-only, no
+# secrets. Disable this workflow to let the service sleep.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: GET /health
+        run: curl -fsS --max-time 30 https://zuilt-40daed.rumptycloud.app/health > /dev/null || echo "health check did not answer (ignored)"

@@ -976,3 +976,59 @@ The web app and the backend deploy separately:
 - **Migrations are a manual step**, never run by CI or by either deployment:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate` from a trusted machine. The runner is
   idempotent (applied versions are skipped).
+
+## 16. One-flow chat (2026-12-29, phase 1)
+
+The web app is now one chat; see [product-flow.md](product-flow.md) for what the member sees.
+
+**Web (`apps/web`).**
+
+- Shell (`components/app-shell.tsx`): slim sidebar with New chat, Recent chats
+  (`components/recent-chats.tsx`, loaded in the browser after paint from
+  `GET …/agent/conversations?limit=40`, reloaded on navigation and on the `zuilt:chats-changed`
+  window event), Settings, Billing, workspace switcher and sign-out; below `lg` a top bar (menu +
+  New chat) and a drawer. Chat pages fill the screen; other pages use a padded column.
+- Navigation (`lib/navigation.ts`): `NAV_ITEMS` = Settings, Billing. `REMOVED_PAGES` lists old URLs;
+  `next.config.ts` redirects them (temporary redirects) to `/app/agent` (Integrations →
+  `/app/settings/integrations`). `/app` redirects to `/app/agent`. Removed: `app/app/{activity,
+applications, campaigns, cv-library, profile, [section]}` and components `activity.tsx`,
+  `applications.tsx`, `campaigns.tsx`, `campaign-card.tsx`, `opportunities.tsx`,
+  `profile-editor.tsx` (`firstError` moved to `lib/client/api.ts`). `cv-library.tsx` stays only for
+  the onboarding CV step. Billing is a plain page (`app/app/billing`).
+- Chat (`components/agent.tsx`, `agent-assistant.tsx`): messages only, one status line while
+  working, confirm cards for actions waiting for an OK (one line once settled). Every message is
+  wrapped in an error boundary so one bad message cannot take the thread down. A new chat creates
+  the conversation and becomes the thread in place (`history.replaceState`), no second fetch. A
+  thread opened while a reply is running polls every 2 s until it is saved.
+- Thread page (`app/app/agent/[conversationId]/page.tsx`): reads the thread on the server with a 4 s
+  limit; on any failure but `NOT_FOUND` it renders `AgentThreadLoader`, which loads it in the
+  browser with retries and a Try again button. `backendCall` now has a timeout (default 15 s).
+- New-chat page reads nothing but the viewer (shared with the layout via React `cache`).
+- `ClientConfig` pings the backend's `/health` once per page load (`warmBackend`), and
+  `.github/workflows/keep-warm.yml` pings it every 10 minutes, so Rumpty is awake when a member
+  arrives.
+
+**Assistant turn (`packages/agent/src/assistant/engine.ts`).**
+
+- After the rate-limit check, the thread read + message insert, the member's records/checks,
+  memory (40 most recent) and — on a new chat only — the briefing are read in parallel.
+- Events: `start`, then `status` "Reading your profile…", "Thinking…", "<lookup>…" before each
+  read tool.
+- Model calls ask for low thinking (`GenerateRequest.thinking = 'low'` →
+  `thinkingConfig`: `thinkingBudget` 0/128 on 2.5 models, `thinkingLevel: 'low'` on newer ones;
+  if the model answers 400 the request is retried once without it).
+- The opening context no longer carries the WORK PLAN block; the long-thread summary is written
+  after the reply (fire-and-forget) and used from the next turn on.
+- Per-phase timings (`stored`, `context`, `model_start`, `first_text`, `done`, ms from turn start)
+  are logged with `assistant turn completed` (`timingsMs`), no message content.
+
+**API (`packages/api`).** Token verification cache (`cachingVerifier` in `auth.ts`); conversation
+detail reads in parallel and tolerates a checks failure; conversation list `limit` + `running`.
+
+**Confirm → reload "Something went wrong".** Not reproduced locally: the same sequence (stream →
+confirm → reload, with the background step run, with every campaign field filled) answers 200 and
+renders, and is now covered by tests. The live error was the app error boundary after the server
+read of the thread failed. The fix makes that path impossible to end on: the thread page no longer
+throws on a failed read (browser fallback with retry), the API detail no longer fails when the
+checks fail, server reads time out instead of hanging, and each message renders inside its own
+boundary. If it recurs, the server log line `thread not loaded on the server` names the cause.

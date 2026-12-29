@@ -587,7 +587,7 @@ routes) also carries `executions` for that conversation, and each assistant repl
 
 ### `GET | POST /api/workspaces/:workspaceId/agent/conversations`
 
-GET (`?campaignId=` optional) → `200 { conversations, aiConfigured }` (the caller's own). POST body
+GET (`?campaignId=`, `?limit=1..200` optional; newest first) → `200 { conversations, aiConfigured }` (the caller's own; each conversation carries `running: boolean`, true while a reply is being written — the sidebar's recent-chats dot). POST body
 `{ campaignId?: uuid | null, title? }` → `201 { conversation }` (archived campaign → `409`).
 
 ### `GET | PATCH | DELETE /api/workspaces/:workspaceId/agent/conversations/:conversationId`
@@ -637,10 +637,10 @@ per hour, 100 per workspace per day, 10 open per conversation; proposals expire 
 
 Body `{ content }`. Rate limits, validation, `agent_busy`, `campaign_archived` answer the normal JSON
 envelope **before** streaming. Otherwise `200 text/event-stream` with events (each `data:` is JSON):
-`start { conversationId, userMessageId }`, `delta { text }`, `tool { name, label, status:
+`start { conversationId, userMessageId }`, `status { text }` (one short line saying what the assistant is doing; sent right after `start` and before each lookup — the chat shows only the latest until text arrives), `delta { text }`, `tool { name, label, status:
 running|done|failed }`, `action { action }`, `memory { memory }`, `done { outcome, messageId, content,
 removedClaims }` (`content` is the grounded reply and replaces the streamed text), `error { code,
-message }`. Closing the connection stops the turn; what was written is stored and marked stopped.
+message }`. Closing the connection does **not** stop the turn: it finishes and is saved, and a reopened thread shows it (`running` on the conversation). Only the cancel route stops it; what was written is stored and marked stopped.
 `POST …/messages` (M6) runs the same turn and answers `201 { outcome, ...ConversationDetail }`.
 
 #### `POST …/agent/conversations/:conversationId/cancel`
@@ -852,3 +852,16 @@ another method).
 - Throw typed `AppError`s for expected failures; never return ad-hoc error JSON.
 - Keep business logic in packages/services, not in the route handlers.
 - Document every new endpoint here in the same change.
+
+## Changes on 2026-12-29 (one-flow chat, phase 1)
+
+- `GET …/agent/conversations` takes `?limit=` and returns `running` per conversation.
+- The stream sends `status { text }` events.
+- `GET …/agent/conversations/:conversationId` reads messages and cards in parallel; if the rule
+  checks cannot be computed the thread still answers `200` with an empty `assessment`
+  (`{ requirements: [], blocked: false, questions: [] }`) and the failure is logged.
+- No API routes were removed. The web pages for CV Library, Profile, Campaigns, Opportunities,
+  Applications and Activity were removed; their API routes stay (the assistant's tools and the worker
+  use the same services).
+- Bearer tokens accepted by Supabase Auth are trusted for up to 60 s (cached by SHA-256 hash, never
+  past the token's own expiry); refusals are never cached.
