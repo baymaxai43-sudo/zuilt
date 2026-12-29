@@ -6,6 +6,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type ReactNode,
 } from 'react';
@@ -18,6 +19,7 @@ import type {
   MessageView,
 } from '@zuilt/agent';
 import { api, firstError, streamApi } from '@/lib/client/api';
+import { attachCv, attachedCvMessage, CV_ACCEPT, cvFileProblem } from '@/lib/client/cv-upload';
 import { ActionCard, applyStreamEvent, emptyLive, type LiveReply } from './agent-assistant';
 import { ChatMarkdown } from './chat-markdown';
 import { announceChatsChanged } from './recent-chats';
@@ -152,7 +154,7 @@ export function Composer({
   disabled,
   placeholder = 'Message ZUILT',
   above,
-  attach,
+  onAttach,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -162,8 +164,8 @@ export function Composer({
   disabled?: boolean;
   placeholder?: string;
   above?: ReactNode;
-  /** The attach button (CV upload), when the page offers one. */
-  attach?: ReactNode;
+  /** Called with a file the member picked with the attach button (a CV). */
+  onAttach?: (file: File) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -212,7 +214,7 @@ export function Composer({
             className="block max-h-[240px] min-h-12 w-full resize-none border-0 bg-transparent px-2 py-1.5 text-[15px] leading-6 text-ink outline-none placeholder:text-subtle disabled:cursor-not-allowed"
           />
           <div className="flex items-center gap-2">
-            {attach}
+            {onAttach ? <AttachButton onFile={onAttach} disabled={sending || disabled} /> : null}
             <span className="ml-auto text-[11px] text-subtle">
               {nearLimit
                 ? `${value.length.toLocaleString('en-US')} / ${MESSAGE_MAX_CHARS.toLocaleString('en-US')}`
@@ -244,6 +246,65 @@ export function Composer({
       </form>
     </div>
   );
+}
+
+/** The paperclip: pick a CV (PDF or DOCX) to attach. */
+function AttachButton({ onFile, disabled }: { onFile: (file: File) => void; disabled?: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept={CV_ACCEPT}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onFile(file);
+        }}
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => input.current?.click()}
+        aria-label="Attach your CV (PDF or Word)"
+        title="Attach your CV (PDF or Word)"
+        className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-slate-100 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <Icon name="paperclip" className="h-5 w-5" />
+      </button>
+    </>
+  );
+}
+
+/** Drop a CV anywhere on the chat to attach it. */
+function useFileDrop(onFile: (file: File) => void, enabled: boolean) {
+  const [over, setOver] = useState(false);
+  const has = (e: DragEvent) => enabled && Array.from(e.dataTransfer.types).includes('Files');
+  return {
+    over,
+    handlers: {
+      onDragOver: (e: DragEvent) => {
+        if (!has(e)) return;
+        e.preventDefault();
+        setOver(true);
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setOver(false);
+      },
+      onDrop: (e: DragEvent) => {
+        if (!has(e)) return;
+        e.preventDefault();
+        setOver(false);
+        const file = e.dataTransfer.files[0];
+        if (file) onFile(file);
+      },
+    },
+  };
 }
 
 function ErrorLine({ children }: { children: ReactNode }) {
@@ -290,18 +351,15 @@ function EmptyState({ onPick, disabled }: { onPick: (p: string) => void; disable
  * right here (no page change, so nothing flashes and the reply streams in place); the
  * address bar moves to the thread so a reload reopens it.
  */
-export function AgentHome({
-  workspaceId,
-  attach,
-}: {
-  workspaceId: string;
-  /** Phase 2: the attach button, given the conversation to attach into. */
-  attach?: (ensureConversation: () => Promise<string | null>) => ReactNode;
-}) {
+export function AgentHome({ workspaceId }: { workspaceId: string }) {
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [thread, setThread] = useState<{ detail: AgentDetail; first: string | null } | null>(null);
+  const [thread, setThread] = useState<{
+    detail: AgentDetail;
+    first: string | null;
+    file: File | null;
+  } | null>(null);
 
   async function create(): Promise<ConversationView | null> {
     const res = await api<{ conversation: ConversationView }>(
@@ -315,11 +373,24 @@ export function AgentHome({
     return res.data.conversation;
   }
 
-  function open(conversation: ConversationView, first: string | null) {
+  function open(conversation: ConversationView, first: string | null, file: File | null = null) {
     window.history.replaceState(null, '', `/app/agent/${conversation.id}`);
     announceChatsChanged();
-    setThread({ detail: emptyDetail(conversation), first });
+    setThread({ detail: emptyDetail(conversation), first, file });
   }
+
+  /** A CV attached to an empty chat starts the chat with it. */
+  async function attach(file: File) {
+    if (pending) return;
+    const problem = cvFileProblem(file);
+    if (problem) return setError(problem);
+    setPending(`📎 ${file.name}`);
+    setError(null);
+    const conversation = await create();
+    if (!conversation) return setPending(null);
+    open(conversation, null, file);
+  }
+  const drop = useFileDrop((f) => void attach(f), pending === null);
 
   async function send(text: string = draft) {
     if (!text.trim() || pending) return;
@@ -341,7 +412,7 @@ export function AgentHome({
         workspaceId={workspaceId}
         initial={thread.detail}
         firstMessage={thread.first}
-        attach={attach}
+        firstFile={thread.file}
       />
     );
   }
@@ -355,13 +426,10 @@ export function AgentHome({
           onSend={() => send()}
           sending={pending !== null}
           above={error ? <ErrorLine>{error}</ErrorLine> : null}
-          attach={attach?.(async () => {
-            const c = await create();
-            if (c) open(c, null);
-            return c?.id ?? null;
-          })}
+          onAttach={(f) => void attach(f)}
         />
       }
+      drop={drop}
     >
       {pending === null ? (
         <EmptyState onPick={(p) => send(p)} />
@@ -399,13 +467,27 @@ function ChatColumn({
   children,
   composer,
   scroll,
+  drop,
 }: {
   children: ReactNode;
   composer: ReactNode;
   scroll?: ReturnType<typeof useAutoScroll>;
+  drop?: ReturnType<typeof useFileDrop>;
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className={
+        drop?.over
+          ? 'relative flex min-h-0 flex-1 flex-col bg-slate-50 outline-2 -outline-offset-8 outline-dashed outline-slate-300'
+          : 'relative flex min-h-0 flex-1 flex-col'
+      }
+      {...drop?.handlers}
+    >
+      {drop?.over ? (
+        <p className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm font-medium text-ink">
+          Drop your CV to attach it
+        </p>
+      ) : null}
       <div ref={scroll?.ref} onScroll={scroll?.onScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 sm:px-6">
           {children}
@@ -422,13 +504,14 @@ export function AgentChat({
   workspaceId,
   initial,
   firstMessage = null,
-  attach,
+  firstFile = null,
 }: {
   workspaceId: string;
   initial: AgentDetail;
   /** Sent once on mount (a new chat's first message). */
   firstMessage?: string | null;
-  attach?: (ensureConversation: () => Promise<string | null>) => ReactNode;
+  /** Attached once on mount (a new chat started by attaching a CV). */
+  firstFile?: File | null;
 }) {
   const [detail, setDetail] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -438,7 +521,8 @@ export function AgentChat({
   const c = detail.conversation;
   const base = `/api/workspaces/${workspaceId}/agent/conversations/${c.id}`;
   const readOnly = c.campaign?.status === 'archived';
-  const sending = live !== null && !live.done;
+  const [uploading, setUploading] = useState<{ name: string; step: string } | null>(null);
+  const sending = (live !== null && !live.done) || uploading !== null;
   const scroll = useAutoScroll(
     `${detail.messages.length}:${live?.text.length ?? 0}:${live?.actions.length ?? 0}:${live?.status ?? ''}`,
   );
@@ -459,7 +543,7 @@ export function AgentChat({
   }, [waitingElsewhere, refresh]);
 
   async function send(text: string = draft) {
-    if (!text.trim() || sending || readOnly) return;
+    if (!text.trim() || (live !== null && !live.done) || readOnly) return;
     setDraft('');
     setError(null);
     setLive(emptyLive(text));
@@ -513,11 +597,35 @@ export function AgentChat({
     announceChatsChanged();
   }
 
+  /**
+   * Attach a CV: upload, read it into the profile (no review step), then tell the
+   * assistant, which answers with a short profile summary and a search plan.
+   */
+  async function attach(file: File) {
+    if (sending || readOnly) return;
+    const problem = cvFileProblem(file);
+    if (problem) return setError(problem);
+    setError(null);
+    setUploading({ name: file.name, step: 'Uploading your CV…' });
+    scroll.scrollToBottom();
+    const result = await attachCv(workspaceId, file, (step) =>
+      setUploading({ name: file.name, step }),
+    );
+    setUploading(null);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    await send(attachedCvMessage(file.name, result.used));
+  }
+  const drop = useFileDrop((f) => void attach(f), !sending && !readOnly);
+
   const sentFirst = useRef(false);
   useEffect(() => {
     if (sentFirst.current) return;
     sentFirst.current = true;
-    if (firstMessage) void send(firstMessage);
+    if (firstFile) void attach(firstFile);
+    else if (firstMessage) void send(firstMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
   }, []);
 
@@ -553,12 +661,13 @@ export function AgentChat({
             sending={sending}
             placeholder="Reply to ZUILT"
             above={error ? <ErrorLine>{error}</ErrorLine> : null}
-            attach={attach?.(async () => c.id)}
+            onAttach={(f) => void attach(f)}
           />
         )
       }
+      drop={drop}
     >
-      {empty && !detail.running ? (
+      {empty && !detail.running && !uploading ? (
         <EmptyState onPick={(p) => send(p)} disabled={readOnly} />
       ) : (
         <ol className="flex flex-col gap-6" aria-label="Conversation" aria-live="polite">
@@ -594,6 +703,16 @@ export function AgentChat({
             </li>
           ) : null}
           {live !== null ? <LiveTurn live={live} workspaceId={workspaceId} /> : null}
+          {uploading ? (
+            <>
+              <li>
+                <UserBubble>📎 {uploading.name}</UserBubble>
+              </li>
+              <li>
+                <StatusLine text={uploading.step} />
+              </li>
+            </>
+          ) : null}
           {waitingElsewhere ? (
             <li>
               <StatusLine text="Still writing the reply…" />

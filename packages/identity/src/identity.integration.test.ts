@@ -18,6 +18,7 @@ import {
   cvDownloadUrl,
   deleteCv,
   extractCvVersion,
+  useCvVersion,
   fetchAndExtractPortfolio,
   startCvUpload,
   type IdentityDeps,
@@ -429,6 +430,63 @@ describe.skipIf(!baseUrl)('professional identity & CV library (TEST_DATABASE_URL
     const again = after.pending.filter((f) => f.sourceCvVersionId === versionId);
     expect(again.map((f) => f.category).sort()).toEqual(['experience', 'skill']);
     expect(again.find((f) => f.category === 'skill')!.value).toEqual({ name: 'PostgreSQL' });
+  });
+
+  it('use from chat: reads the CV and puts its details in the profile with no review step', async () => {
+    const ws = await freshWorkspace('Use from chat');
+    const { cvId, versionId } = await uploadCv(member, ws, buildTestPdf(CV_LINES));
+    const used = await useCvVersion(deps(member), ws, cvId, versionId);
+    expect(used).toMatchObject({ extraction: 'done', reason: null });
+    expect(used.accepted).toBeGreaterThan(3);
+    const profile = await getProfile(sql, member, ws);
+    expect(profile.pending.filter((f) => f.sourceCvVersionId === versionId)).toEqual([]);
+    const fromCv = profile.facts.filter((f) => f.sourceCvVersionId === versionId);
+    expect(fromCv.length).toBe(used.accepted);
+    expect(fromCv.every((f) => f.verificationStatus === 'user_verified')).toBe(true);
+    // Audited like a manual accept.
+    const [audit] = await sql<{ n: number }[]>`
+      select count(*)::int as n from public.audit_logs
+      where workspace_id = ${ws} and action = 'profile.fact_accepted'`;
+    expect(audit!.n).toBe(used.accepted);
+    // Using it again changes nothing.
+    expect(await useCvVersion(deps(member), ws, cvId, versionId)).toMatchObject({
+      extraction: 'already_done',
+      accepted: 0,
+    });
+    // Outsiders cannot use it.
+    await expect(useCvVersion(deps(outsider), ws, cvId, versionId)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('use from chat: honest when reading is off or fails; a rejected fact stays rejected', async () => {
+    const ws = await freshWorkspace('Use honest');
+    const off = await uploadCv(member, ws, buildTestPdf(CV_LINES));
+    const unconfigured = new TestOnlyStubAiProvider(goodModel, false);
+    expect(
+      await useCvVersion(deps(member, { ai: unconfigured }), ws, off.cvId, off.versionId),
+    ).toMatchObject({ extraction: 'not_configured', accepted: 0 });
+
+    const bad = await uploadCv(member, ws, buildTestPdf(CV_LINES));
+    const boom = new TestOnlyStubAiProvider(() => {
+      throw new Error('model down');
+    });
+    const failed = await useCvVersion(deps(member, { ai: boom }), ws, bad.cvId, bad.versionId);
+    expect(failed).toMatchObject({ extraction: 'failed', accepted: 0 });
+    expect(failed.reason).toEqual(expect.any(String));
+
+    const ok = await uploadCv(member, ws, buildTestPdf(CV_LINES));
+    await extractCvVersion(deps(member), ws, ok.cvId, ok.versionId);
+    const pending = (await getProfile(sql, member, ws)).pending.filter(
+      (f) => f.sourceCvVersionId === ok.versionId,
+    );
+    await reviewFact(sql, member, ws, pending[0]!.id, 'reject');
+    const used = await useCvVersion(deps(member), ws, ok.cvId, ok.versionId);
+    expect(used.accepted).toBe(pending.length - 1);
+    const after = await getProfile(sql, member, ws);
+    expect(after.facts.find((f) => f.id === pending[0]!.id)?.verificationStatus).not.toBe(
+      'user_verified',
+    );
   });
 
   it('FAILED extraction does not corrupt existing records (model failure, bad output, DB failure)', async () => {

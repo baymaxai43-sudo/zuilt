@@ -454,6 +454,8 @@ async function callModel(
       responseSchema: schema,
       temperature: 0,
       maxOutputTokens: 8192,
+      // Structuring a document needs little deliberation; it keeps the chat waiting.
+      thinking: 'low',
     });
     return result;
   } catch (error) {

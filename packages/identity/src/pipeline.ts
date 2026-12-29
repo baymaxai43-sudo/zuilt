@@ -288,6 +288,69 @@ export async function extractCvVersion(
   return { cv: await getCv(deps.sql, deps.actor, workspaceId, cvId), factCount: count };
 }
 
+export interface UsedCv {
+  cv: CvView;
+  /** What happened to the reading step. */
+  extraction: 'done' | 'already_done' | 'not_configured' | 'failed';
+  /** Why reading failed (a slug), when it did. */
+  reason: string | null;
+  /** Facts from this version now in the member's profile. */
+  accepted: number;
+}
+
+/**
+ * Use an uploaded CV straight away (one-flow chat, 2026-12-29): read it (when reading is
+ * configured and it has not been read yet), then put every fact read from this version into
+ * the member's profile with no review step — the member chose to upload it. Each fact is
+ * accepted through the same audited database function a manual review uses
+ * (`profile.fact_accepted`). Facts the member already rejected stay rejected. Never throws for
+ * a reading problem: the outcome says what happened, so the chat can say it plainly.
+ */
+export async function useCvVersion(
+  deps: IdentityDeps,
+  workspaceId: string,
+  cvId: string,
+  versionId: string,
+): Promise<UsedCv> {
+  await requireMembership(deps.sql, deps.actor, workspaceId);
+  const version = await getVersionRow(deps.sql, deps.actor, workspaceId, cvId, versionId);
+  if (version.upload_status !== 'uploaded') throw identityError('version_not_ready');
+
+  let extraction: UsedCv['extraction'] = 'already_done';
+  let reason: string | null = null;
+  if (version.extraction_status !== 'succeeded') {
+    if (!deps.ai.isConfigured()) {
+      extraction = 'not_configured';
+    } else {
+      try {
+        await extractCvVersion(deps, workspaceId, cvId, versionId);
+        extraction = 'done';
+      } catch (error) {
+        if (!(error instanceof AppError) || error.code === 'INTERNAL_ERROR') throw error;
+        extraction = 'failed';
+        const detail = (error.details as { detail?: unknown; reason?: unknown } | undefined)
+          ?.detail;
+        reason = typeof detail === 'string' ? detail : 'extraction_failed';
+      }
+    }
+  }
+
+  const accepted = await tx(deps, async (t) => {
+    const pending = await t<{ id: string }[]>`
+      select id from public.professional_facts
+      where workspace_id = ${workspaceId} and source_cv_version_id = ${versionId}
+        and verification_status = 'ai_extracted_unverified' and rejected_at is null
+        and scope <> 'campaign'
+      order by created_at, id`;
+    for (const f of pending) {
+      await t`select private.review_professional_fact(${f.id}, 'accept')`;
+    }
+    return pending.length;
+  });
+  deps.logger?.info('cv used from chat', { versionId, extraction, accepted });
+  return { cv: await getCv(deps.sql, deps.actor, workspaceId, cvId), extraction, reason, accepted };
+}
+
 async function failExtraction(deps: IdentityDeps, versionId: string, reason: string) {
   const safe = /^[a-z_]{1,64}$/.test(reason) ? reason : 'internal_error';
   await tx(deps, (t) => t`select private.fail_cv_extraction(${versionId}, ${safe})`).catch(

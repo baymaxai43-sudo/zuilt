@@ -389,6 +389,16 @@ Not configured → `503 extraction_not_configured` (no state change); model/stor
 extraction_failed` with the version marked `failed` and existing facts unchanged; a run in progress →
 `409 extraction_in_progress`. Re-runs text extraction first when it never ran or failed.
 
+### `POST /api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/use`
+
+One-flow chat (2026-12-29). Body `{}`. Uses an uploaded version straight away: reads it (as
+`extract`) when reading is configured and it has not been read yet, then accepts every unreviewed,
+non-rejected fact from this version into the profile through the audited review function (no
+review step). Reading problems do not fail the call. `200 { cv, extraction:
+"done" | "already_done" | "not_configured" | "failed", reason: string | null, accepted }` — `reason`
+is the failure slug (e.g. `text_empty`) when `extraction` is `failed`. Version not uploaded yet →
+`409 version_not_ready`.
+
 ### `GET /api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/download`
 
 `200 { url, expiresInSeconds: 60 }` — a short-lived signed URL (`download=<original name>`).

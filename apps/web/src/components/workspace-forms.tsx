@@ -88,33 +88,6 @@ export function AcceptInvitationButton({
   );
 }
 
-export function SkipCvButton() {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <div className="flex flex-col gap-2">
-      {error ? <Alert>{error}</Alert> : null}
-      <Button
-        disabled={pending}
-        onClick={async () => {
-          setPending(true);
-          const res = await api('/api/onboarding/cv', { body: { action: 'skip' } });
-          if (!res.ok) {
-            setError(res.error.message);
-            setPending(false);
-            return;
-          }
-          router.replace('/app');
-          router.refresh();
-        }}
-      >
-        {pending ? 'Continuing…' : 'Skip for now'}
-      </Button>
-    </div>
-  );
-}
-
 export function InviteForm({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);

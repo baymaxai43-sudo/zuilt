@@ -254,6 +254,19 @@ describe('tools and prompt', () => {
     expect(p).not.toMatch(/google|gemini|openai|anthropic/i);
   });
 
+  it('an attached CV gets a short summary and plan, never a confirmation step', () => {
+    const p = assistantSystemPrompt({
+      scope: 'workspace',
+      today: '2026-12-29',
+      newConversation: true,
+    });
+    expect(p).toContain('WHEN THE MEMBER ATTACHES A CV');
+    expect(p).toContain('never ask them to confirm, review or verify it');
+    expect(p).toContain('2–3 bullets');
+    expect(p).toMatch(/what they said in this chat wins/);
+    expect(p).toContain('ACTING FOR THE MEMBER');
+  });
+
   it('maps failures to stable reasons', () => {
     expect(toolFailureReason(new ToolRefusal('outside_context', 'x'))).toBe('outside_context');
     expect(

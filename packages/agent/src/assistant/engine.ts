@@ -261,7 +261,10 @@ export async function runAssistantTurn(
     }
     mark('stored');
     emit({ type: 'start', conversationId, userMessageId });
-    emit({ type: 'status', text: 'Reading your profile…' });
+    emit({
+      type: 'status',
+      text: content.startsWith('Attached my CV') ? 'Reading your CV…' : 'Reading your profile…',
+    });
 
     const track = (usage?: { inputTokens: number; outputTokens: number }) => {
       calls++;

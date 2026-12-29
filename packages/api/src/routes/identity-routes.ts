@@ -13,6 +13,7 @@ import {
   editFact,
   editFactInput,
   extractCvVersion,
+  useCvVersion,
   fetchAndExtractPortfolio,
   getCv,
   getProfile,
@@ -176,6 +177,15 @@ export function createIdentityRoutes(services: ApiServices) {
       const outcome = await extractCvVersion(deps, workspaceId, cvId, versionId);
       ctx.logger.info('cv extracted', { workspaceId, versionId, facts: outcome.factCount });
       return { data: outcome };
+    }),
+
+    /** One-flow chat: read this CV version and put what it says in the profile now. */
+    useCvVersion: route<WsParams & { cvId: string; versionId: string }>(async (ctx) => {
+      const { workspaceId, deps } = await scope(ctx);
+      await readJson(ctx.request, emptyInput);
+      const cvId = idParam(ctx.params.cvId);
+      const versionId = idParam(ctx.params.versionId);
+      return { data: await useCvVersion(deps, workspaceId, cvId, versionId) };
     }),
 
     downloadCvVersion: route<WsParams & { cvId: string; versionId: string }>(async (ctx) => {
