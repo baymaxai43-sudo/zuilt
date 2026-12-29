@@ -431,6 +431,7 @@ export function AgentHome({
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [thread, setThread] = useState<AgentDetail | null>(null);
   const scroll = useAutoScroll(pending);
   const ws = `/api/workspaces/${workspaceId}`;
 
@@ -462,8 +463,24 @@ export function AgentHome({
       setError('Your browser blocked local storage, so the message could not be handed over.');
       return;
     }
-    router.push(`/app/agent/${id}` as Route);
+    // Open the thread right here instead of navigating: a page change shows the loading
+    // screen and drops the reply as it starts. The URL still moves to the thread.
+    const opened = await api<AgentDetail>(`${ws}/agent/conversations/${id}`);
+    if (!opened.ok) {
+      router.push(`/app/agent/${id}` as Route);
+      return;
+    }
+    window.history.replaceState(null, '', `/app/agent/${id}`);
+    setThread({
+      ...opened.data,
+      assessment: {
+        requirements: opened.data.assessment.requirements,
+        blocked: opened.data.assessment.blocked,
+      },
+    });
   }
+
+  if (thread) return <AgentChat workspaceId={workspaceId} initial={thread} />;
 
   const campaignName = campaigns.find((c) => c.id === scope)?.name;
   // The briefing is for the whole workspace; a chosen campaign narrows the chat, not it.
