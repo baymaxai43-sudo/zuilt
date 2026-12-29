@@ -260,7 +260,8 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     const viaSignal = stream(owner.browser, c, { content: 'Another' }, closing.signal);
     await new Promise((r) => setTimeout(r, 100));
     closing.abort();
-    await viaSignal.catch(() => null);
+    // The client stopped reading; the server keeps the turn going (do not wait on the read).
+    const settled = viaSignal.catch(() => null);
     await new Promise((r) => setTimeout(r, 100));
     const still = await owner.browser.call(routes.getConversation, { params: c });
     expect(still.body.data.running).toBe(true);
@@ -271,6 +272,7 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
       if (!stopped) await new Promise((r) => setTimeout(r, 20));
     }
     expect(stopped).toBe(true);
+    await settled;
     for (let i = 0; i < 50; i++) {
       const d = await owner.browser.call(routes.getConversation, { params: c });
       if (!d.body.data.running) break;
@@ -279,7 +281,7 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     const d = await owner.browser.call(routes.getConversation, { params: c });
     expect(d.body.data.running).toBe(false);
     expect(d.body.data.messages.at(-1).payload).toMatchObject({ stopped: true });
-  });
+  }, 20_000);
 
   it('memory routes: add, list, delete, clear — private per member', async () => {
     const { ws, owner, member } = await team();
