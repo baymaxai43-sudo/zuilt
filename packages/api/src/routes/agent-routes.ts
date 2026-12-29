@@ -202,7 +202,8 @@ export function createAgentRoutes(services: ApiServices) {
      * The same turn, streamed as server-sent events: `start`, `delta` (reply text as it is
      * written), `tool` (what the assistant is looking at), `action` (a confirm card, or an
      * Autopilot action that ran), `memory`, then `done` — or `error`. Closing the
-     * connection cancels the turn on the server.
+     * connection (a reload, a closed tab) does NOT cancel the turn: it finishes and is saved,
+     * and a reopened thread picks it up. Only the explicit Stop route cancels.
      */
     streamAgentMessage: stream<ConvParams>(async (ctx) => {
       const { actor, sql, workspaceId } = await scope(ctx);
@@ -210,7 +211,6 @@ export function createAgentRoutes(services: ApiServices) {
       const { content } = await readJson(ctx.request, postMessageInput);
       const encoder = new TextEncoder();
       const abort = new AbortController();
-      ctx.request.signal?.addEventListener('abort', () => abort.abort(), { once: true });
       let sink!: ReadableStreamDefaultController<Uint8Array>;
       let closed = false;
       const write = (chunk: string) => {
@@ -226,8 +226,8 @@ export function createAgentRoutes(services: ApiServices) {
           sink = controller;
         },
         cancel() {
+          // The reader went away (reload, closed tab): stop writing, keep the turn running.
           closed = true;
-          abort.abort();
         },
       });
       let markStarted!: () => void;

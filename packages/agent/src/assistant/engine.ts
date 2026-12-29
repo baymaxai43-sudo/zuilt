@@ -98,7 +98,7 @@ export interface AssistantTurnResult {
 }
 
 export const ASSISTANT_LIMITS = {
-  maxRounds: 5,
+  maxRounds: 3,
   maxCallsPerRound: 4,
   maxReadCallsPerTurn: 12,
   maxActionsPerTurn: 3,
@@ -476,9 +476,21 @@ export async function runAssistantTurn(
           content: reply.slice(before.length).trim(),
           toolCalls: requested,
         });
-        for (const call of requested) {
-          messages.push({ role: 'tool', toolName: call.name, content: await handleCall(call) });
+        // Lookups run together (they only read); anything that saves or proposes runs one at
+        // a time so limits and confirm cards stay exact. Results keep the order asked in.
+        const isRead = (name: string) => findAssistantTool(name)?.kind === 'read';
+        const results: string[] = new Array(requested.length);
+        await Promise.all(
+          requested.map(async (call, i) => {
+            if (isRead(call.name)) results[i] = await handleCall(call);
+          }),
+        );
+        for (const [i, call] of requested.entries()) {
+          if (!isRead(call.name)) results[i] = await handleCall(call);
         }
+        requested.forEach((call, i) => {
+          messages.push({ role: 'tool', toolName: call.name, content: results[i] ?? '' });
+        });
       }
       if (!finished) {
         // Out of rounds: one last answer without tools.
