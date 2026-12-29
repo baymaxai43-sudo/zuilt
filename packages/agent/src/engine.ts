@@ -77,7 +77,7 @@ const assessmentPayload = (a: Assessment) => ({
   blocked: a.blocked,
 });
 
-async function addQuestions(
+export async function addQuestions(
   deps: AgentDeps,
   conversationId: string,
   messageId: string,
@@ -121,13 +121,13 @@ export function workPlanForPrompt(specialists: readonly SpecialistName[]): strin
   ].join('\n');
 }
 
-function failureReason(error: unknown): string {
+export function failureReason(error: unknown): string {
   if (error instanceof AiProviderError) return error.reason;
   if (error instanceof AppError && error.code === 'CONFIG_ERROR') return 'ai_not_configured';
   return 'internal_error';
 }
 
-const FAILURE_COPY: Record<string, string> = {
+export const FAILURE_COPY: Record<string, string> = {
   ai_rate_limited: 'the AI service is busy right now',
   ai_timeout: 'the AI service took too long to answer',
   ai_unreachable: 'the AI service could not be reached',

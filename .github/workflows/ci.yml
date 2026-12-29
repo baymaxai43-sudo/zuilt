@@ -132,11 +132,13 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer x' http://localhost:4000/api/me)" = 500 || { cat api.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities)" = 500 || { cat api.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/approvals)" = 500 || { cat api.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/briefing)" = 500 || { cat api.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/memories)" = 500 || { cat api.log; exit 1; }
           # The Gmail OAuth callback needs no bearer token; unconfigured, it only redirects back.
           test "$(curl -s -o /dev/null -w '%{http_code}' 'http://localhost:4000/api/integrations/gmail/callback?state=x&code=y')" = 303 || { cat api.log; exit 1; }
           curl -s -D - -o /dev/null 'http://localhost:4000/api/integrations/gmail/callback?state=x&code=y' | grep -qi '^location: .*/app/settings/integrations?gmail=error&reason=not_configured' || { cat api.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/integrations)" = 500 || { cat api.log; exit 1; }
-          # Writes from foreign origins are refused before anything else (M3-M10 routes).
+          # Writes from foreign origins are refused before anything else (M3-M10 and assistant routes).
           for path in \
             /api/workspaces/active \
             /api/workspaces/00000000-0000-0000-0000-000000000000/cvs/uploads \
@@ -149,7 +151,12 @@ jobs:
             /api/workspaces/00000000-0000-0000-0000-000000000000/integrations/gmail/connect \
             /api/workspaces/00000000-0000-0000-0000-000000000000/integrations/gmail/disconnect \
             /api/workspaces/00000000-0000-0000-0000-000000000000/applications/00000000-0000-0000-0000-000000000000/follow-ups \
-            /api/workspaces/00000000-0000-0000-0000-000000000000/follow-ups/00000000-0000-0000-0000-000000000000/cancel; do
+            /api/workspaces/00000000-0000-0000-0000-000000000000/follow-ups/00000000-0000-0000-0000-000000000000/cancel \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/messages/stream \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/cancel \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/memories \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/actions/00000000-0000-0000-0000-000000000000/confirm \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/actions/00000000-0000-0000-0000-000000000000/cancel; do
             test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' "http://localhost:4000$path")" = 403 || { echo "$path"; cat api.log; exit 1; }
           done
           # Unknown paths and wrong methods use the error envelope.

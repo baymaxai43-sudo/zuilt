@@ -18,7 +18,8 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | Landing page and UI refresh               | Done                        | PR #13 (`aa270bd`) |
 | Agent chat redesign                       | Done                        | PR #14 (`3f3a674`) |
 | M9 Application intelligence and approvals | Done (live checks deferred) | PR #15 (`1649be7`) |
-| M10 Integrations and durable execution    | Done (live checks deferred) | this PR (squash)   |
+| M10 Integrations and durable execution    | Done (live checks deferred) | PR #17 (`81f03fb`) |
+| Agent as a personal assistant (PA)        | **In review**               | draft PR #16       |
 | M11 Credits, plans and payments           | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
@@ -41,6 +42,13 @@ the M10 entry below. Neither migration is applied to the live database yet:
 after M1–M8) **before** the Gmail variables are set on Rumpty. Gmail setup, step by step:
 [gmail-setup.md](gmail-setup.md).
 
+**The personal-assistant agent upgrade is in review** (branch `agent-pa`, draft PR #16): tool use
+over the member's records, memory, confirmable actions with Autopilot, streamed replies with Stop,
+an opening briefing — see its entry below. Its migration `20261230100000_agent_assistant.sql` is
+**not applied to any live database**; it sorts before M10's, so on a database that already has M10
+`pnpm db:migrate` applies it as a pending earlier version (the runner applies every missing file in
+name order). The owner applies it when merging.
+
 **Next step — M11 Credits, plans and payments** (spec §18 M11). Open M10 follow-ups are listed in
 [deferred.md](deferred.md) (live Google tests, CV attachment, follow-up specialist runner,
 scheduled discovery, cancelling general jobs, requeueing dead letters, revoke on member leave).
@@ -54,6 +62,96 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-29 — Agent as a personal assistant (PA)
+
+**Objective (owner request, 2026-12-28):** make the central assistant behave like a capable
+personal assistant: read the member's profile, CVs, campaigns, opportunities, applications and
+approvals through tools; remember what the member asks it to; act through tools (campaigns,
+applications, drafts, follow-ups) behind confirmation, or on Autopilot campaigns without asking
+(still audited); stream replies with a working Stop; ask one clarifying question when unsure; stay
+grounded and concise; open with a briefing of what needs the member.
+
+**Owner decisions applied:** the assistant asks before every change by default ("Ask first" →
+confirm cards in chat); **Autopilot** (campaign `limited`/`full`, set by an owner/admin who still
+holds the role, campaign active) authorises eligible actions immediately and records them in the
+audit log. Sending anything outside ZUILT is never an agent action: it is an M9 approval request,
+with M9's own rules; M10 executes approvals.
+
+**Database — `20261230100000_agent_assistant.sql`** (not applied live): `agent_memories` (per
+member per workspace; kind `preference|fact|goal|constraint`, body ≤500, chat memories carry the
+member's own words as `evidence`, unique per lower(body), 200 per member/workspace) and
+`agent_actions` (tool, args ≤16 KB, summary, campaign/application, status
+`proposed|confirmed|succeeded|failed|cancelled|expired`, authorisation `user_confirmed|autopilot`,
+automation mode, outcome/link/error; 24 h expiry; limits 20 proposals/member/hour, 100/workspace/day,
+10 open per conversation). `agent_conversations` gains `summary`, `summary_through_seq`. RLS on both
+tables: the owning member `SELECT`s their own rows only; no direct writes. Functions
+(`private.*`, `SECURITY DEFINER`, empty `search_path`, audited, granted to `authenticated` only):
+`add_agent_memory`, `delete_agent_memory`, `clear_agent_memories`,
+`agent_action_autopilot_eligible` (only `start_application`, `draft_document`,
+`update_application`, `propose_follow_up`, `request_send_approval`; campaign create/edit and memory
+deletion always ask), `propose_agent_action` (scope check against the conversation, limits,
+Autopilot decision), `lock_agent_action`, `confirm_agent_action`, `cancel_agent_action`,
+`finish_agent_action`, `set_agent_conversation_summary`. New reasons: `memory_not_found`,
+`action_not_found` (404), `action_closed`, `action_expired` (409), `invalid_memory`,
+`invalid_action`, `invalid_summary` (422 → `VALIDATION_ERROR`), `action_rate_limited` (429).
+
+**Agent (`packages/agent/src/assistant/`):** `engine.ts` (`runAssistantTurn`: M6 rate limit via
+`begin_ai_call` → store message → context (scope-bounded records, memory, briefing, rule checks,
+summary of older messages once 12 sit outside the recent window) → streamed tool loop (≤5 rounds,
+≤4 calls/round, ≤12 reads, ≤3 actions, ≤5 memories per turn) → grounding of the reply
+(`reply.ts`, claims about the member that no record supports are removed and listed) → store reply,
+queue M7 specialists, record usage), `tools.ts` (read tools `get_briefing`, `get_profile`,
+`list_cvs`, `list_campaigns`, `get_campaign`, `list_opportunities`, `list_applications`,
+`get_application`, `list_approvals`, `list_memories`; action tools `create_campaign`,
+`update_campaign`, `start_application`, `draft_document`, `request_send_approval`,
+`propose_follow_up` (writes the follow-up message, then schedules it with M10's
+`scheduleFollowUp`: a `follow_ups` row backed by a `send_followup` approval), `cancel_follow_up`
+(M10 `cancelFollowUp`; always asks), `update_application`, `forget_memory`; `remember`;
+`request_send_approval` refuses `send_followup` and points to `propose_follow_up`), `actions.ts` (propose /
+confirm / cancel / execute with the DB authorising), `memory.ts`, `briefing.ts` (pending approvals,
+follow-ups due, approved-not-sent, drafts to finish, campaigns, next-step chips), `prompt.ts`,
+`turns.ts` (per-process Stop registry), `extras.ts`. Destinations for sends/follow-ups must be typed by
+the member in the conversation (`requireUserDestination`). Campaign chats can only touch their own
+campaign (refused as `outside_context` in code and again in SQL).
+
+**AI (`@zuilt/ai`):** optional `AiProvider.stream()`; `GeminiProvider.stream()` uses
+`streamGenerateContent?alt=sse` (text deltas + tool calls), `generateStreaming()` falls back to one
+`generate()`; both honour an `AbortSignal` (`ai_cancelled`). `TestOnlyScriptedAiProvider` streams.
+
+**API:** 9 routes (88 total): `POST …/conversations/:id/messages/stream` (SSE: `start`, `delta`,
+`tool`, `action`, `memory`, `done`, `error`; errors before the stream are the JSON envelope),
+`POST …/conversations/:id/cancel`, `GET …/agent/briefing`, `GET | POST | DELETE …/agent/memories`,
+`DELETE …/agent/memories/:memoryId`, `POST …/agent/actions/:actionId/confirm | cancel`. The
+existing `POST …/messages` now runs the same assistant turn in one response (fallback).
+`createStreamRoute` (handler.ts) and SSE piping with disconnect → abort (server.ts).
+`ConversationDetail` gains `actions`, `memories`, `running`.
+
+**Frontend:** `/app/agent` opens with the briefing (workspace scope only) and hands the first
+message to the thread page, which streams it; live tool activity, confirm cards (Confirm / Not now,
+"Done on Autopilot" labelled), memory chips with Forget, grounding note, Stop (server cancel + abort);
+Settings → **Assistant memory** (add, forget, clear all). Files: `components/agent.tsx`,
+`agent-assistant.tsx`, `assistant-memory.tsx`, `app/app/agent/page.tsx`,
+`app/app/settings/page.tsx`, `lib/client/api.ts` (`SseParser`, `createStreamClient`, `streamApi`).
+
+**Tests:** 677 total with M10 merged in (621 before the merge; M9: 554). New: `packages/agent/src/assistant/assistant.test.ts` (unit),
+`assistant.integration.test.ts` (DB: memory, actions, Autopilot, scope isolation, RLS/grants,
+summaries, Stop), `packages/ai/src/stream.test.ts`, `packages/api/src/server-stream.test.ts`,
+`packages/api/src/routes/assistant-routes.integration.test.ts`,
+`apps/web/src/components/agent-assistant.test.ts` (`applyStreamEvent`, `actionStatus`),
+`apps/web/src/lib/client/stream.test.ts` (`SseParser`, `createStreamClient`); updated
+`agent.test.ts` (new detail shape, briefing, cards, memory, grounding note, running),
+`agent-routes.integration.test.ts`, `router.test.ts`. Ran on throwaway Postgres 17 (local) and
+Postgres 16 (CI); migrations applied on a fresh DB and re-run, and also with M10 applied first
+and this migration after it (out-of-order apply works: no shared objects). CI smoke: health
+reports M10's `20261231000000` (the latest), briefing/memories `CONFIG_ERROR`, cross-site writes
+to the new routes `403`.
+
+**Known limitations:** `remember` saves a memory without a confirm card (it is the member's own
+stated preference, shown as a chip with Forget); the Stop registry is per process (connection
+close cancels everywhere; the explicit cancel route needs one instance or sticky routing); the old
+M6 `sendAgentMessage` engine is still in the package (unused by routes); `containsNumber` is now
+exported from `@zuilt/applications` grounding for reuse; no live AI run (no key used).
 
 ## 2026-12-29 — M10: Integrations and durable execution (Gmail send-only)
 

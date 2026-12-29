@@ -6,8 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AI_NOT_CONFIGURED_COPY, MESSAGE_MAX_CHARS } from '@zuilt/agent/model';
 import type {
+  ActionView,
   AgentExecutionView,
   Assessment,
+  Briefing,
+  MemoryView,
+  RemovedClaim,
   ClarificationView,
   ConversationDetail,
   ConversationView,
@@ -15,7 +19,17 @@ import type {
   Requirement,
   SuggestionView,
 } from '@zuilt/agent';
-import { api } from '@/lib/client/api';
+import { api, streamApi } from '@/lib/client/api';
+import {
+  ActionCard,
+  BriefingPanel,
+  MemoryChip,
+  RemovedClaimsNote,
+  ToolActivity,
+  applyStreamEvent,
+  emptyLive,
+  type LiveReply,
+} from './agent-assistant';
 import { firstError } from './profile-editor';
 import { EXECUTION_STATUS_COPY, ExecutionSteps, isOpen } from './activity';
 import { ChatMarkdown } from './chat-markdown';
@@ -34,7 +48,16 @@ import { Dialog } from './ui-client';
 export type AgentDetail = ConversationDetail & {
   assessment: Pick<Assessment, 'requirements' | 'blocked'>;
   aiConfigured: boolean;
+  /** Confirm cards and Autopilot results proposed in this conversation. */
+  actions: ActionView[];
+  /** Memories saved from this conversation that still exist. */
+  memories: MemoryView[];
+  /** A reply is being written on the server right now. */
+  running?: boolean;
 };
+
+/** Where the agent page hands a new chat's first message to the thread page. */
+export const FIRST_MESSAGE_KEY = (conversationId: string) => `zuilt:agent:first:${conversationId}`;
 
 const inputClass =
   'w-full rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15';
@@ -215,12 +238,14 @@ function ChatWelcome({
   prompts,
   disabled,
   heading = 'h2',
+  briefing,
   children,
 }: {
   onPick: (prompt: string) => void;
   prompts: { title: string; prompt: string }[];
   disabled?: boolean;
   heading?: 'h1' | 'h2';
+  briefing?: Briefing | null;
   children?: ReactNode;
 }) {
   const Heading = heading;
@@ -231,9 +256,10 @@ function ChatWelcome({
         How can ZUILT help today?
       </Heading>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
-        Tell ZUILT what you want to achieve. It checks what it already knows and asks only for what
-        is missing.
+        Your career assistant. It reads your profile, CVs, campaigns and applications, asks only for
+        what is missing, and checks with you before changing anything.
       </p>
+      {briefing ? <BriefingPanel briefing={briefing} onPick={onPick} disabled={disabled} /> : null}
       {children}
       <ul
         aria-label="Suggested prompts"
@@ -334,8 +360,8 @@ export function Composer({
             <button
               type="button"
               onClick={onStop}
-              aria-label="Stop waiting for the reply"
-              title="Stop waiting"
+              aria-label="Stop the reply"
+              title="Stop"
               className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-white transition hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
             >
               <Icon name="stop" className="h-4 w-4" />
@@ -360,7 +386,7 @@ export function Composer({
           <span className="sm:text-right">
             {nearLimit
               ? `${value.length.toLocaleString('en-US')} / ${MESSAGE_MAX_CHARS.toLocaleString('en-US')} characters`
-              : 'ZUILT does not send or submit anything on your behalf in this version.'}
+              : 'ZUILT asks before changing anything (unless a campaign is on Autopilot) and sends nothing without approval.'}
           </span>
         </p>
       </form>
@@ -392,66 +418,56 @@ export function AgentHome({
   campaigns,
   defaultCampaignId,
   aiConfigured,
+  briefing = null,
 }: {
   workspaceId: string;
   campaigns: { id: string; name: string }[];
   defaultCampaignId?: string | null;
   aiConfigured: boolean;
+  briefing?: Briefing | null;
 }) {
   const router = useRouter();
   const [scope, setScope] = useState(defaultCampaignId ?? '');
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // A conversation created by a first message that then failed is reused on retry.
-  const created = useRef<{ scope: string; id: string } | null>(null);
-  const seq = useRef(0);
   const scroll = useAutoScroll(pending);
   const ws = `/api/workspaces/${workspaceId}`;
 
+  /**
+   * The first message creates the conversation at the chosen scope, then opens its
+   * thread, which sends the message and streams the reply there.
+   */
   async function send(text: string = draft) {
     if (!text.trim() || pending) return;
-    const mine = ++seq.current;
     setPending(text);
     setDraft('');
     setError(null);
-    let id = created.current?.scope === scope ? created.current.id : null;
-    if (!id) {
-      const res = await api<{ conversation: ConversationView }>(`${ws}/agent/conversations`, {
-        body: scope ? { campaignId: scope } : {},
-      });
-      if (mine !== seq.current) return;
-      if (!res.ok) {
-        setPending(null);
-        setDraft(text);
-        setError(firstError(res) ?? res.error.message);
-        return;
-      }
-      id = res.data.conversation.id;
-      created.current = { scope, id };
-    }
-    const res = await api<AgentDetail>(`${ws}/agent/conversations/${id}/messages`, {
-      body: { content: text },
+    const res = await api<{ conversation: ConversationView }>(`${ws}/agent/conversations`, {
+      body: scope ? { campaignId: scope } : {},
     });
-    if (mine !== seq.current) return;
     if (!res.ok) {
       setPending(null);
       setDraft(text);
       setError(firstError(res) ?? res.error.message);
       return;
     }
+    const id = res.data.conversation.id;
+    try {
+      window.sessionStorage.setItem(FIRST_MESSAGE_KEY(id), text);
+    } catch {
+      // storage unavailable: the thread opens empty and the draft is lost, so keep it here
+      setPending(null);
+      setDraft(text);
+      setError('Your browser blocked local storage, so the message could not be handed over.');
+      return;
+    }
     router.push(`/app/agent/${id}` as Route);
   }
 
-  function stop() {
-    seq.current++;
-    const id = created.current?.id;
-    setPending(null);
-    // The message may already be saved: open the thread so nothing is lost.
-    if (id) router.push(`/app/agent/${id}` as Route);
-  }
-
   const campaignName = campaigns.find((c) => c.id === scope)?.name;
+  // The briefing is for the whole workspace; a chosen campaign narrows the chat, not it.
+  const shownBriefing = scope ? null : briefing;
 
   return (
     <ChatFrame
@@ -472,6 +488,7 @@ export function AgentHome({
             <ChatWelcome
               prompts={scope ? CAMPAIGN_PROMPTS : SUGGESTED_PROMPTS}
               onPick={(p) => send(p)}
+              briefing={shownBriefing}
             >
               {!aiConfigured ? (
                 <div className="mt-5 w-full max-w-xl text-left">
@@ -496,7 +513,6 @@ export function AgentHome({
         value={draft}
         onChange={setDraft}
         onSend={() => send()}
-        onStop={stop}
         sending={pending !== null}
         placeholder={campaignName ? `Ask about ${campaignName}…` : 'Message ZUILT…'}
         above={
@@ -526,8 +542,8 @@ export function AgentHome({
               </select>
               <span className="hidden text-[11px] text-subtle sm:inline">
                 {scope
-                  ? 'Answers are saved to this campaign.'
-                  : 'Answers are saved to your professional profile.'}
+                  ? 'ZUILT works only on this campaign here.'
+                  : 'ZUILT can see your profile, CVs and every campaign.'}
               </span>
             </div>
           </>
@@ -743,62 +759,105 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
   const router = useRouter();
   const [detail, setDetail] = useState(initial);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
-  const [stopped, setStopped] = useState<string | null>(null);
+  const [live, setLive] = useState<LiveReply | null>(null);
   const [draft, setDraft] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const seq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const c = detail.conversation;
   const base = `/api/workspaces/${workspaceId}/agent/conversations/${c.id}`;
   const readOnly = c.campaign?.status === 'archived';
-  const scroll = useAutoScroll(`${detail.messages.length}:${pending ?? ''}:${stopped ?? ''}`);
+  const sending = live !== null && !live.done;
+  const scroll = useAutoScroll(
+    `${detail.messages.length}:${live?.text.length ?? 0}:${live?.tools.length ?? 0}:${live?.actions.length ?? 0}`,
+  );
 
-  const update = (next: AgentDetail) => {
-    setStopped(null);
-    setDetail(next);
-  };
-
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const res = await api<AgentDetail>(base);
-    if (res.ok) update(res.data);
-  }
+    if (res.ok) setDetail(res.data);
+    return res.ok;
+  }, [base]);
 
-  // Background specialists report progress: refresh while any of their work is open.
-  const workOpen = detail.executions.some(isOpen);
+  // Background specialists report progress, and a reply may still be running on the
+  // server (page opened mid-reply): refresh while either is true.
+  const workOpen = detail.executions.some(isOpen) || (detail.running === true && !sending);
   useEffect(() => {
     if (!workOpen) return;
-    const timer = setInterval(async () => {
-      const res = await api<AgentDetail>(base);
-      if (res.ok) {
-        setStopped(null);
-        setDetail(res.data);
-      }
-    }, 4_000);
+    const timer = setInterval(() => void refresh(), 4_000);
     return () => clearInterval(timer);
-  }, [workOpen, base]);
+  }, [workOpen, refresh]);
 
   async function send(text: string = draft) {
-    if (!text.trim() || pending || readOnly) return;
-    const mine = ++seq.current;
-    setPending(text);
+    if (!text.trim() || sending || readOnly) return;
     setDraft('');
     setError(null);
+    setLive(emptyLive(text));
     scroll.scrollToBottom();
-    const res = await api<AgentDetail>(`${base}/messages`, { body: { content: text } });
-    if (mine !== seq.current) return; // the reader stopped waiting
-    setPending(null);
-    if (!res.ok) {
-      setDraft(text);
-      setError(firstError(res) ?? res.error.message);
+    const abort = new AbortController();
+    abortRef.current = abort;
+    let started = false;
+    const outcome = await streamApi(
+      `${base}/messages/stream`,
+      { content: text },
+      {
+        signal: abort.signal,
+        onEvent: (event) => {
+          if (event.event === 'start') started = true;
+          if (event.event === 'error') {
+            setError(
+              String((event.data as { message?: unknown }).message ?? 'Something went wrong.'),
+            );
+          }
+          setLive((current) => (current ? applyStreamEvent(current, event) : current));
+        },
+      },
+    );
+    abortRef.current = null;
+    if (!outcome.ok && 'fallback' in outcome) {
+      // Streaming is not available from here: the same turn, answered in one go.
+      const res = await api<AgentDetail>(`${base}/messages`, { body: { content: text } });
+      setLive(null);
+      if (!res.ok) {
+        setDraft(text);
+        setError(firstError(res) ?? res.error.message);
+        return;
+      }
+      setDetail(res.data);
       return;
     }
-    update(res.data);
+    if (!outcome.ok && 'error' in outcome) {
+      setLive(null);
+      setDraft(text);
+      setError(firstError(outcome) ?? outcome.error.message);
+      return;
+    }
+    if (!outcome.ok && 'interrupted' in outcome) {
+      setError('The connection dropped, so the reply stopped. What was written so far is kept.');
+    }
+    if (!started) setDraft(text);
+    await refresh();
+    setLive(null);
   }
 
+  // A first message handed over by the agent page (new chat) is sent once, on arrival.
+  const handedOver = useRef(false);
+  useEffect(() => {
+    if (handedOver.current) return;
+    handedOver.current = true;
+    let first: string | null = null;
+    try {
+      first = window.sessionStorage.getItem(FIRST_MESSAGE_KEY(c.id));
+      window.sessionStorage.removeItem(FIRST_MESSAGE_KEY(c.id));
+    } catch {
+      first = null;
+    }
+    if (first && initial.messages.length === 0) void send(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
+
+  /** Stop: cancel on the server and stop reading; what was written so far is kept. */
   function stop() {
-    seq.current++;
-    setStopped(pending);
-    setPending(null);
+    void api(`${base}/cancel`, { body: {} });
+    abortRef.current?.abort();
   }
 
   const answer = async (q: ClarificationView, value: string) => {
@@ -806,15 +865,27 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
       body: { answer: value },
     });
     if (!res.ok) return firstError(res) ?? res.error.message;
-    update(res.data);
+    setDetail(res.data);
     return null;
   };
   const dismiss = async (q: ClarificationView) => {
     const res = await api<AgentDetail>(`${base}/clarifications/${q.id}/dismiss`, { body: {} });
     if (!res.ok) return res.error.message;
-    update(res.data);
+    setDetail(res.data);
     return null;
   };
+  const actionsById = new Map(detail.actions.map((a) => [a.id, a]));
+  const memoriesById = new Map(detail.memories.map((m) => [m.id, m]));
+  const attached = new Set(
+    detail.messages.flatMap((m) =>
+      Array.isArray(m.payload.actionIds) ? (m.payload.actionIds as string[]) : [],
+    ),
+  );
+  // Proposals from a stopped or failed turn are not on any message; show them at the end.
+  const loose = detail.actions.filter((a) => !attached.has(a.id));
+  const idsOf = (m: MessageView, key: 'actionIds' | 'memoryIds') =>
+    Array.isArray(m.payload[key]) ? (m.payload[key] as string[]) : [];
+  const onChanged = () => void refresh();
 
   const questionsFor = (messageId: string) =>
     detail.clarifications.filter((q) => q.askedInMessageId === messageId);
@@ -824,7 +895,7 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
   const newChatHref = (
     c.campaign && !readOnly ? `/app/agent?campaign=${c.campaign.id}` : '/app/agent'
   ) as Route;
-  const empty = detail.messages.length === 0 && pending === null && stopped === null;
+  const empty = detail.messages.length === 0 && live === null;
 
   return (
     <ChatFrame
@@ -904,34 +975,64 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
                                   s={s}
                                   workspaceId={workspaceId}
                                   campaignId={c.campaign?.id ?? null}
-                                  onChanged={refresh}
+                                  onChanged={onChanged}
                                 />
                               ))}
                             </ul>
                           </div>
                         ) : null}
+                        {idsOf(m, 'memoryIds').map((id) => (
+                          <MemoryChip
+                            key={id}
+                            id={id}
+                            memory={memoriesById.get(id) ?? null}
+                            workspaceId={workspaceId}
+                            onChanged={onChanged}
+                          />
+                        ))}
+                        {idsOf(m, 'actionIds').map((id) => {
+                          const action = actionsById.get(id);
+                          return action ? (
+                            <ActionCard
+                              key={id}
+                              action={action}
+                              workspaceId={workspaceId}
+                              onChanged={onChanged}
+                            />
+                          ) : null;
+                        })}
                       </AssistantMessage>
                     )}
                   </li>
                 ))}
-                {stopped !== null ? (
-                  <li>
-                    <UserBubble caption="Stopped waiting. If ZUILT finishes this reply, it shows up when the conversation next updates.">
-                      {stopped}
-                    </UserBubble>
+                {loose.length > 0 && live === null ? (
+                  <li className="flex flex-col gap-3 pl-11">
+                    {loose.map((a) => (
+                      <ActionCard
+                        key={a.id}
+                        action={a}
+                        workspaceId={workspaceId}
+                        onChanged={onChanged}
+                      />
+                    ))}
                   </li>
                 ) : null}
-                {pending !== null ? (
+                {live !== null ? (
+                  <>
+                    <li>
+                      <UserBubble>{live.userText}</UserBubble>
+                    </li>
+                    <li>
+                      <LiveAssistantReply live={live} workspaceId={workspaceId} />
+                    </li>
+                  </>
+                ) : null}
+                {detail.running && live === null ? (
                   <li>
-                    <UserBubble>{pending}</UserBubble>
+                    <TypingIndicator />
                   </li>
                 ) : null}
               </ol>
-              {pending !== null ? (
-                <div className="mt-7">
-                  <TypingIndicator />
-                </div>
-              ) : null}
             </div>
           )}
         </div>
@@ -943,7 +1044,7 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
           onChange={setDraft}
           onSend={() => send()}
           onStop={stop}
-          sending={pending !== null}
+          sending={sending}
           placeholder="Reply to ZUILT…"
           above={
             error ? (
@@ -970,6 +1071,46 @@ export function AgentChat({ workspaceId, initial }: { workspaceId: string; initi
   );
 }
 
+/** The reply being written right now: what ZUILT is looking at, the text so far, cards. */
+function LiveAssistantReply({ live, workspaceId }: { live: LiveReply; workspaceId: string }) {
+  const nothingYet = live.text.length === 0 && live.tools.length === 0 && live.actions.length === 0;
+  if (nothingYet) return <TypingIndicator />;
+  return (
+    <div className="flex items-start gap-3" aria-busy={!live.done}>
+      <AssistantAvatar />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <div>
+          <p className="mb-1 text-xs font-semibold text-muted">ZUILT assistant</p>
+          <ToolActivity tools={live.tools} />
+          {live.text ? (
+            <div className="text-[15px] leading-relaxed text-ink sm:text-sm sm:leading-relaxed">
+              <ChatMarkdown content={live.text} />
+              {!live.done ? (
+                <span
+                  aria-hidden
+                  className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-brand-400 align-middle"
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        {live.memories.map((m) => (
+          <MemoryChip
+            key={m.id}
+            id={m.id}
+            memory={m}
+            workspaceId={workspaceId}
+            onChanged={() => {}}
+          />
+        ))}
+        {live.actions.map((a) => (
+          <ActionCard key={a.id} action={a} workspaceId={workspaceId} onChanged={() => {}} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AssistantMessage({
   m,
   executions,
@@ -993,6 +1134,16 @@ function AssistantMessage({
             )}
           >
             <ChatMarkdown content={m.content} />
+            {m.payload.stopped === true && m.kind === 'reply' ? (
+              <p className="mt-1 text-xs text-subtle">Stopped</p>
+            ) : null}
+            <RemovedClaimsNote
+              claims={
+                Array.isArray(m.payload.removedClaims)
+                  ? (m.payload.removedClaims as RemovedClaim[])
+                  : []
+              }
+            />
             <References payload={m.payload} />
             <ExecutionProgress payload={m.payload} executions={executions} />
           </div>

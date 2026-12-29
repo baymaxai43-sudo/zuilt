@@ -375,7 +375,17 @@ authorisation, execution fields for M10; one open approval per application and a
 `application_events` (member-visible timeline, mirrored to `audit_logs`). `ai_usage_events` gains
 `application_document` and `application_id`. RLS: workspace members read; no direct writes.
 
-### 7.8 M10 schema (`20261231000000_integrations_durable_execution.sql`)
+### 7.8 Agent PA schema (`20261230100000_agent_assistant.sql`)
+
+`agent_memories` (member-private preferences/facts/goals/constraints the member asked the assistant
+to keep; chat memories carry the member's words as evidence) and `agent_actions` (every
+data-changing step the assistant proposes, with status, authorisation `user_confirmed|autopilot`,
+the automation mode at the time, outcome and 24 h expiry). `agent_conversations` gains `summary` +
+`summary_through_seq`. RLS: the owning member reads their own rows; writes only through `private.*`
+functions; `propose_agent_action` re-checks the conversation scope (campaign chats only touch their
+campaign) and decides Autopilot (`agent_action_autopilot_eligible` + M9 Autopilot conditions).
+
+### 7.9 M10 schema (`20261231000000_integrations_durable_execution.sql`)
 
 `integration_connections` (one per member, workspace and provider `gmail`: status connected /
 reconnect_required / disconnected, scopes, revoke result; readable only by its member),
@@ -837,6 +847,37 @@ dismiss. Campaign cards show real opportunity counts and the last run.
   with connect / reconnect / disconnect; the application page shows each approval's execution and
   follow-ups.
 
+## 11i. Agent as a personal assistant
+
+Code: `packages/agent/src/assistant/` (`engine.ts`, `tools.ts`, `actions.ts`, `memory.ts`,
+`briefing.ts`, `prompt.ts`, `reply.ts`, `turns.ts`), routes in `agent-routes.ts`, UI in
+`agent.tsx`, `agent-assistant.tsx`, `assistant-memory.tsx`. Schema: §7.8.
+
+- **Turn** (`runAssistantTurn`, used by both message routes): M6 rate limit → store message →
+  context (scope-bounded records under RLS, the member's memory, the briefing, M6 rule checks, a
+  stored summary of older messages) → a streamed tool loop (≤5 rounds, ≤4 calls a round, ≤12
+  reads, ≤3 actions, ≤5 memories) → grounding (`reviewReply`: statements about the member that no
+  record supports are removed and listed, reusing M9's number check) → store reply, queue M7
+  specialists, record usage. Tool failures return an error result to the model, never fail the turn.
+- **Tools.** Read tools return the member's own records (scope-checked). Action tools never run
+  directly: they become `agent_actions` proposals (confirm cards). The database authorises
+  immediately when the campaign is on Autopilot and the tool is eligible; campaign create/edit and
+  memory deletion always ask. Sending anything outside ZUILT goes through M9
+  `request_application_approval` (its own rules); M10 executes. Follow-ups are scheduled with M10's
+  `scheduleFollowUp` (and cancelled with `cancelFollowUp`), so they appear with the application's
+  follow-ups and wait for approval like any send. Destinations must be typed by the member in the
+  conversation. `remember` saves the member's own stated preference immediately
+  (shown as a chip with Forget; no confirm card).
+- **Streaming and Stop.** `GeminiProvider.stream()` (SSE) behind `AiProvider.stream?`;
+  `createStreamRoute` answers SSE after all up-front checks; `server.ts` pipes the stream with
+  back-pressure and aborts the request signal on disconnect. Stop = `POST …/cancel` (aborts the
+  turn's `AbortController` in the per-process `TurnRegistry`) plus closing the stream. What was
+  written is kept and marked stopped.
+- **Client.** `SseParser` + `createStreamClient` (`lib/client/api.ts`) with outcomes `ok`,
+  error envelope, `fallback` (use `POST …/messages`), `interrupted`; `applyStreamEvent` folds
+  events into the live reply.
+- **Superseded:** the M6 `sendAgentMessage` engine stays in the package for now (no route uses it).
+
 ## 12. Security baseline (M1)
 
 - No secrets in the repo: `.env*` ignored except `.env.example`; `pnpm check:secrets` runs in CI.
@@ -854,7 +895,7 @@ re-run to prove idempotency) → tests including DB integration tests → build 
 (`--once`) → backend production bundle (`pnpm deploy --prod` + the tsup bundle, as the Dockerfile
 builds it, `--once`) → backend API smoke (`/health` and `/api/health` report `ok` and migration
 `20261231000000` and `integrations.gmail.configured: false`; CORS preflight `204` for the web origin, `403` for others; protected routes answer
-`CONFIG_ERROR` because CI has no Supabase project; cross-site writes to M3–M10 routes `403`; the Gmail callback
+`CONFIG_ERROR` because CI has no Supabase project; cross-site writes to M3–M10 and assistant routes `403`; the Gmail callback
 without configuration redirects `303` with `reason=not_configured`; `404` and
 `405` envelopes) → web smoke (`next start` **without** `DATABASE_URL`, `NEXT_PUBLIC_API_URL` pointing at
 the backend: `/login` and `/register` 200, every `/app*` and onboarding page redirects, `/invite/<token>`
@@ -862,7 +903,7 @@ renders "Invitation not found" read through the API, `/api/me` is `404` on the w
 writes to the web's own cookie routes `403`). DB integration suites create and drop their own databases
 on the service container.
 
-## 14. Architectural decisions (M1–M10)
+## 14. Architectural decisions (M1–M10, agent PA)
 
 | Decision                                                                                             | Why                                                                                    | Impact                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -904,6 +945,9 @@ on the service container.
 | M8: dedupe in SQL inside the lease-checked writer                                                    | Holds under concurrent runs and retries                                                | Duplicate counts and extra source URLs are exact per campaign                                                                       |
 | M8: matching is rule-based and labelled so                                                           | Explainable, works without an AI key, never presents guesses as facts                  | AI-assisted matching later must use `@zuilt/ai` and the usage ledger                                                                |
 | M8: discovery requests rate limited in SQL                                                           | Each run triggers paid external searches                                               | Limits are migration constants                                                                                                      |
+| Agent PA: action tools become DB-authorised proposals (confirm cards); Autopilot decided in SQL      | "Ask first" by default; Autopilot must not be forgeable by the model or the client     | A new action tool needs code + (if Autopilot-eligible) a migration changing `agent_action_autopilot_eligible`                       |
+| Agent PA: external sends stay M9 approvals, never agent actions                                      | One approval path with hashes and Autopilot rules; M10 executes once                   | The agent can only request approval; it cannot send                                                                                 |
+| Agent PA: streaming over SSE on the existing HTTP server, Stop via a per-process registry            | No extra infrastructure; the backend is one Rumpty service                             | With several instances the explicit cancel needs sticky routing or a shared store (connection close still cancels)                  |
 | M10: Gmail send-only (`gmail.send`), per member, tokens encrypted by the backend                     | Owner scope; least privilege; a database leak reveals no usable token                  | Losing `ENCRYPTION_KEY` forces reconnects; gmail.send needs Google verification for production                                      |
 | M10: commit "sending" before calling Gmail; unknown outcomes never retried                           | An email must never go out twice                                                       | A crash mid-send asks the member to check their Sent folder instead of re-sending                                                   |
 

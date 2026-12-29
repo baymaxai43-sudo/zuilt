@@ -23,26 +23,21 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
   let seq = 0;
 
   const notConfigured = new TestOnlyScriptedAiProvider(() => ({ text: 'unused' }), false);
+  // The assistant first remembers what the member said (a tool call), then answers.
   const replying = new TestOnlyScriptedAiProvider((req) =>
-    req.tools
-      ? { text: 'no tools needed' }
+    req.messages.at(-1)?.role === 'tool'
+      ? { text: 'Remote roles noted.' }
       : {
-          data: {
-            reply: 'Remote roles noted.',
-            objective: 'Find remote work',
-            intent: 'provide_information',
-            missingInformation: [],
-            clarificationQuestions: [],
-            proposedContext: [
-              {
+          toolCalls: [
+            {
+              name: 'remember',
+              args: {
                 statement: 'Remote roles only',
                 kind: 'preference',
                 evidence: 'remote roles only',
-                confidence: 0.9,
               },
-            ],
-            references: [],
-          },
+            },
+          ],
         },
   );
 
@@ -231,13 +226,14 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
       generatedBy: 'ai',
       content: 'Remote roles noted.',
     });
-    const suggestion = replied.body.data.suggestions[0];
-    expect(suggestion).toMatchObject({ status: 'unverified', target: 'campaign_context' });
-    const confirmed = await member.browser.call(routes.confirmCampaignContext, {
-      params: { ...w, campaignId: campaign.id, entryId: suggestion.id },
-      body: {},
-    });
-    expect(confirmed.body.data.entry.verificationStatus).toBe('user_verified');
+    // The member's stated preference is remembered (their words as evidence), privately.
+    expect(replied.body.data.memories).toMatchObject([
+      { body: 'Remote roles only', evidence: 'remote roles only', source: 'chat' },
+    ]);
+    expect(replied.body.data.messages.at(-1).payload.memoryIds).toHaveLength(1);
+    expect(
+      (await member.browser.call(routes.listAgentMemories, { params: w })).body.data.memories,
+    ).toEqual([]);
 
     const renamed = await owner.browser.call(routes.renameConversation, {
       method: 'PATCH',
