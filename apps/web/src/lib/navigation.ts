@@ -1,83 +1,50 @@
 import type { Route } from 'next';
 
 /**
- * Main application navigation (spec §4.2), in the spec's order. Sections whose
- * milestone has not shipped render an honest "coming in a later milestone" page
- * (app/app/[section]/page.tsx) and never show sample data.
+ * The app is one chat. The sidebar holds New chat, the member's recent chats, then
+ * these two links. CV Library, Campaigns, Opportunities, Applications and Activity were
+ * removed as pages (2026-12-29): their work happens in the chat, and their old URLs
+ * redirect to /app/agent (next.config.ts). The data and services behind them remain.
  */
-
-export type SectionSlug = 'opportunities' | 'integrations' | 'billing';
 
 export interface NavItem {
   label: string;
   href: Route;
-  /** True when the section is built; false renders the placeholder page. */
-  available: boolean;
 }
 
-export interface UpcomingSection {
-  slug: SectionSlug;
-  label: string;
-  milestone: string;
-  summary: string;
-}
-
-export const UPCOMING_SECTIONS: Record<SectionSlug, UpcomingSection> = {
-  opportunities: {
-    slug: 'opportunities',
-    label: 'Opportunities',
-    milestone: 'M8',
-    summary:
-      'Jobs, gigs and programmes discovered for your campaigns, de-duplicated and ranked against your profile.',
-  },
-  integrations: {
-    slug: 'integrations',
-    label: 'Integrations',
-    milestone: 'M10',
-    summary:
-      'Connect email and other accounts with clear, revocable permissions so ZUILT can act for you.',
-  },
-  billing: {
-    slug: 'billing',
-    label: 'Billing',
-    milestone: 'M11',
-    summary: 'Credits, plans and payments for the work ZUILT runs on your behalf.',
-  },
-};
-
-export function isSectionSlug(value: string): value is SectionSlug {
-  return Object.prototype.hasOwnProperty.call(UPCOMING_SECTIONS, value);
-}
-
-const section = (slug: SectionSlug): NavItem => ({
-  label: UPCOMING_SECTIONS[slug].label,
-  href: `/app/${slug}` as Route,
-  available: false,
-});
+export const NEW_CHAT_HREF = '/app/agent' as Route;
 
 export const NAV_ITEMS: readonly NavItem[] = [
-  { label: 'Overview', href: '/app', available: true },
-  // M6: the central assistant.
-  { label: 'Agent', href: '/app/agent' as Route, available: true },
-  // M5: Campaigns.
-  { label: 'Campaigns', href: '/app/campaigns' as Route, available: true },
-  // M4: CV Library (with the Professional Profile at /app/profile).
-  { label: 'CV Library', href: '/app/cv-library' as Route, available: true },
-  section('opportunities'),
-  // M9: applications, drafts and approvals.
-  { label: 'Applications', href: '/app/applications' as Route, available: true },
-  { label: 'Activity', href: '/app/activity' as Route, available: true },
-  section('integrations'),
-  section('billing'),
-  { label: 'Workspace Settings', href: '/app/settings' as Route, available: true },
+  { label: 'Settings', href: '/app/settings' as Route },
+  { label: 'Billing', href: '/app/billing' as Route },
 ];
 
-/** Whether `pathname` belongs to the nav item (Overview matches only /app itself). */
+/** Old page URLs and where they go now (used by next.config.ts redirects). */
+export const REMOVED_PAGES: readonly { source: string; destination: string }[] = [
+  { source: '/app/cv-library', destination: '/app/agent' },
+  { source: '/app/profile', destination: '/app/agent' },
+  { source: '/app/activity', destination: '/app/agent' },
+  { source: '/app/opportunities', destination: '/app/agent' },
+  { source: '/app/applications', destination: '/app/agent' },
+  { source: '/app/applications/:path*', destination: '/app/agent' },
+  { source: '/app/campaigns', destination: '/app/agent' },
+  { source: '/app/campaigns/:path*', destination: '/app/agent' },
+  { source: '/app/integrations', destination: '/app/settings/integrations' },
+];
+
+/** Whether `pathname` belongs to the nav item. Inviting people is part of settings. */
 export function isActiveNavItem(item: NavItem, pathname: string): boolean {
-  if (item.href === '/app') return pathname === '/app';
-  // Inviting people is part of workspace settings.
   if (item.href === '/app/settings' && pathname === '/app/invite') return true;
-  // The professional profile lives with the CV library.
-  if (item.href === '/app/cv-library' && pathname === '/app/profile') return true;
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
+
+/** Chat pages fill the screen; every other page sits in a padded column. */
+export function isChatPath(pathname: string): boolean {
+  return pathname === '/app/agent' || pathname.startsWith('/app/agent/');
+}
+
+/** The conversation open at `pathname`, if any. */
+export function openConversationId(pathname: string): string | null {
+  const m = /^\/app\/agent\/([0-9a-f-]{36})$/i.exec(pathname);
+  return m ? m[1]!.toLowerCase() : null;
 }

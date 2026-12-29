@@ -15,6 +15,7 @@ import {
   TransferOwnershipForm,
 } from '@/components/settings-forms';
 import type { MemoryView } from '@zuilt/agent';
+import { SettingsTabs } from '@/components/app-shell';
 import { AssistantMemorySettings } from '@/components/assistant-memory';
 import { Alert, Card, PageHeader } from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
@@ -67,6 +68,7 @@ export default async function WorkspaceSettingsPage() {
           </>
         }
       />
+      <SettingsTabs current="workspace" />
 
       <Card>
         <h2

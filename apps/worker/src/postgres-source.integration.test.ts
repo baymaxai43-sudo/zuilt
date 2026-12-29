@@ -87,7 +87,7 @@ describe.skipIf(!baseUrl)('worker on the Postgres queue (TEST_DATABASE_URL)', ()
       ['context', 'completed'],
       ['cv_intelligence', 'completed'],
     ]);
-    expect(done!.steps[1]!.summary).toMatch(/no CVs in the CV Library yet/);
+    expect(done!.steps[1]!.summary).toMatch(/No CV has been added yet/);
   });
 
   it('a restarted worker picks up jobs a crashed worker left behind', async () => {

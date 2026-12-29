@@ -19,7 +19,8 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | Agent chat redesign                       | Done                        | PR #14 (`3f3a674`) |
 | M9 Application intelligence and approvals | Done (live checks deferred) | PR #15 (`1649be7`) |
 | M10 Integrations and durable execution    | Done (live checks deferred) | PR #17 (`81f03fb`) |
-| Agent as a personal assistant (PA)        | **In review**               | draft PR #16       |
+| Agent as a personal assistant (PA)        | Done                        | PR #16 (`500ec06`) |
+| One-flow chat, phase 1 (speed, chat, nav) | **This PR**                 | —                  |
 | M11 Credits, plans and payments           | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
@@ -62,6 +63,49 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-29 — One-flow chat, phase 1: speed, messages-only chat, navigation
+
+**Why (owner, 2026-12-29):** first words took ~50–80 s, the chat was crowded with cards, six pages
+duplicated what the chat does, and reloading a thread after Confirm ended on "Something went wrong".
+Goal: a straight, plain, chat-first product. Spec: the agreed upgrade spec (speed, messages-only chat,
+navigation, recent chats). Phases 3–5 were deferred by the owner.
+
+**What made first words slow (and the fixes):**
+1. Model thinking at the model's default on every round (up to 3 rounds + a final one) →
+   `thinking: 'low'` on chat calls (`packages/ai`: `thinkingConfigFor`, 400 → retry without).
+2. A long-thread summary model call *before* the reply → now written after the reply.
+3. Sequential opening reads (thread, then records/memory/briefing) → in parallel with the message
+   insert; briefing only on a new chat; memory capped at 40; WORK PLAN block dropped from the prompt.
+4. Nothing on screen until text → a `status` event right after `start`.
+5. Every API call re-verified the token with Supabase Auth → 60 s verified-token cache.
+Per-phase timings are logged (`timingsMs`).
+
+**Changed:** `packages/ai/src/index.ts` (+`thinking.test.ts`), `packages/agent/src/assistant/{engine,
+prompt}.ts`, `packages/agent/src/{schemas,service,assessment,specialist-runners}.ts` (copy no longer
+points at removed pages), `packages/api/src/auth.ts` (+tests), `packages/api/src/routes/
+agent-routes.ts`, web shell/chat/pages (`app-shell.tsx`, new `recent-chats.tsx`, rewritten
+`agent.tsx`/`agent-assistant.tsx`, `app/app/agent/**`, `app/app/billing`, `app/app/page.tsx`
+redirect, settings tabs, `lib/navigation.ts`, `next.config.ts` redirects, `lib/server/backend.ts`
+timeout, `client-config.tsx` warm-up), `.github/workflows/keep-warm.yml`.
+
+**Removed (UI only; tables, services and API routes kept):** pages Overview, CV Library, Profile,
+Campaigns (list/new/detail), Opportunities placeholder, Applications (list/detail), Activity, the
+`[section]` placeholder (Integrations/Billing "Soon"); components `activity.tsx`,
+`applications.tsx` (+test), `campaigns.tsx`, `campaign-card.tsx`, `opportunities.tsx`,
+`profile-editor.tsx`. In the chat: work plan, "See all activity", checks/Details dialog,
+clarification and suggestion cards, memory chips, tool chips, references, removed-claims notes.
+
+**Confirm → reload crash:** not reproducible locally (route + render tests with the exact post-confirm
+data pass); hardened so a thread can't end on the error page — see architecture §16.
+
+**Tests:** new/updated: thinking settings (3), token cache (2), stream `status` event, Confirm →
+reload (also after the background step runs), recent-chats `running`, reload mid-reply + Stop (made
+race-free), long-thread summary after the reply, web chat render tests (messages only, confirm card,
+running thread, server-read fallback, 404, streamed-event folding), navigation + redirects.
+Totals in the PR.
+
+**Migrations:** none. **Env:** none.
 
 ## 2026-12-29 — Agent as a personal assistant (PA)
 

@@ -20,7 +20,7 @@ export function OnboardingCvUpload({
       compact
       onDone={async () => {
         const res = await api('/api/onboarding/cv', { body: { action: 'uploaded' } });
-        if (res.ok) router.replace('/app/profile');
+        if (res.ok) router.replace('/app/agent');
       }}
     />
   );

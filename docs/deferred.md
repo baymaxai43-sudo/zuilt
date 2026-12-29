@@ -262,3 +262,24 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   Postgres (local and CI) only. Not run: applying it to the live project `cjwzzcxmvfhkpirogrsb` (owner
   step), the deployed Rumpty worker processing a real job against Supabase (needs the live migration;
   the worker's role must be able to `set role authenticated`), and a live-model turn producing a plan.
+
+## One-flow chat (2026-12-29)
+
+- **Phase 1:** no browser (Playwright) test of the new shell and chat at desktop/tablet/mobile
+  widths; guarded by rendered-HTML component tests and API route tests (send → stream → Confirm →
+  reload, reload mid-reply, Stop). A live check of first-token time with the real model and of page
+  first paint on Vercel/Rumpty is the owner's verification step (see the PR).
+- **Phase 1:** the live "Confirm then reload → Something went wrong" error was not reproduced locally;
+  the thread can no longer end on the error page (browser fallback + per-message boundaries), and
+  the server logs `thread not loaded on the server` with the cause if a read fails.
+- **Phase 1:** removed from the UI (data and API kept): rename/delete a chat, clarification cards,
+  suggestion review, memory chips (memory is managed in Settings), work-plan progress. Deleting a
+  chat from the sidebar is not offered yet.
+- **Phase 1:** the sign-in token cache means a token revoked on Supabase keeps working on the API for
+  up to 60 s.
+- **Phase 1:** the recent-chats dot shows "reply being written" only (per API process); the
+  campaign running/paused dot arrives with campaign = chat (phase 3, not started).
+- **Phase 1:** the keep-warm workflow pings the Rumpty URL every 10 minutes from GitHub Actions;
+  disable it if the hosting plan does not sleep or if the minutes matter.
+- **Phases 3–5** (campaign = chat, find + email, Autopilot default) were not started on 2026-12-29
+  by the owner's decision.

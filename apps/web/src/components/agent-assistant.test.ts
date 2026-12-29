@@ -1,16 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { ActionView, MemoryView } from '@zuilt/agent';
+import { describe, expect, it } from 'vitest';
+import type { ActionView } from '@zuilt/agent';
+import { actionLine, applyStreamEvent, emptyLive } from './agent-assistant';
 
-vi.mock('@/lib/client/api', () => ({ api: vi.fn() }));
-
-const { actionStatus, applyStreamEvent, emptyLive } = await import('./agent-assistant');
-
-const action = (overrides: Partial<ActionView> = {}): ActionView => ({
+const action = (over: Partial<ActionView> = {}): ActionView => ({
   id: 'a1',
   conversationId: 'c',
   tool: 'create_campaign',
   label: 'Create a campaign',
-  summary: 'Create campaign',
+  summary: 'Create the campaign “Data roles”',
   details: [],
   status: 'proposed',
   authorization: null,
@@ -20,114 +17,49 @@ const action = (overrides: Partial<ActionView> = {}): ActionView => ({
   outcome: null,
   link: null,
   errorReason: null,
-  createdAt: 'now',
-  expiresAt: 'later',
-  ...overrides,
+  createdAt: '2026-12-29T10:00:00.000Z',
+  expiresAt: '2026-12-30T10:00:00.000Z',
+  ...over,
 });
 
-const memory: MemoryView = {
-  id: 'm1',
-  kind: 'fact',
-  body: 'Lives in Lagos',
-  evidence: null,
-  source: 'chat',
-  conversationId: 'c',
-  createdAt: 'now',
-};
-
-describe('applyStreamEvent (live reply)', () => {
-  it('starts empty and appends text deltas', () => {
-    let live = emptyLive('Hi');
-    expect(live).toEqual({
-      userText: 'Hi',
-      text: '',
-      tools: [],
-      actions: [],
-      memories: [],
-      done: false,
-    });
-    live = applyStreamEvent(live, { event: 'delta', data: { text: 'Hello' } });
-    live = applyStreamEvent(live, { event: 'delta', data: { text: ', there' } });
-    live = applyStreamEvent(live, { event: 'delta', data: {} });
-    expect(live.text).toBe('Hello, there');
+describe('live reply', () => {
+  it('starts with a status line and keeps only the latest status', () => {
+    let live = emptyLive('hi');
+    expect(live.status).toBe('Sending…');
+    live = applyStreamEvent(live, { event: 'start', data: {} });
+    live = applyStreamEvent(live, { event: 'status', data: { text: 'Reading your profile…' } });
+    live = applyStreamEvent(live, { event: 'status', data: { text: 'Thinking…' } });
+    expect(live).toMatchObject({ started: true, status: 'Thinking…' });
   });
 
-  it('replaces a running tool with its result and keeps separate calls apart', () => {
-    let live = emptyLive('x');
-    live = applyStreamEvent(live, {
-      event: 'tool',
-      data: { name: 'get_profile', label: 'Reading your profile', status: 'running' },
-    });
-    live = applyStreamEvent(live, {
-      event: 'tool',
-      data: { name: 'list_campaigns', label: 'Checking campaigns', status: 'running' },
-    });
-    live = applyStreamEvent(live, {
-      event: 'tool',
-      data: { name: 'get_profile', label: 'Reading your profile', status: 'done' },
-    });
-    live = applyStreamEvent(live, {
-      event: 'tool',
-      data: { name: 'list_campaigns', label: 'Checking campaigns', status: 'failed' },
-    });
-    expect(live.tools).toEqual([
-      { name: 'get_profile', label: 'Reading your profile', status: 'done' },
-      { name: 'list_campaigns', label: 'Checking campaigns', status: 'failed' },
-    ]);
-    // The same tool called again later is a new entry.
-    live = applyStreamEvent(live, {
-      event: 'tool',
-      data: { name: 'get_profile', label: 'Reading your profile', status: 'running' },
-    });
-    expect(live.tools).toHaveLength(3);
-  });
-
-  it('keeps one card per action (newest view wins) and collects memories', () => {
-    let live = emptyLive('x');
+  it('appends text, replaces an action by id, and ends on done', () => {
+    let live = emptyLive('hi');
+    live = applyStreamEvent(live, { event: 'delta', data: { text: 'Hel' } });
+    live = applyStreamEvent(live, { event: 'delta', data: { text: 'lo' } });
     live = applyStreamEvent(live, { event: 'action', data: { action: action() } });
     live = applyStreamEvent(live, {
       event: 'action',
-      data: { action: action({ status: 'succeeded', authorization: 'autopilot' }) },
+      data: { action: action({ status: 'succeeded' }) },
     });
-    live = applyStreamEvent(live, { event: 'action', data: { action: action({ id: 'a2' }) } });
-    expect(live.actions.map((a) => [a.id, a.status])).toEqual([
-      ['a1', 'succeeded'],
-      ['a2', 'proposed'],
-    ]);
-    live = applyStreamEvent(live, { event: 'memory', data: { memory } });
-    expect(live.memories).toEqual([memory]);
+    expect(live.text).toBe('Hello');
+    expect(live.actions).toHaveLength(1);
+    expect(live.actions[0]!.status).toBe('succeeded');
+    live = applyStreamEvent(live, { event: 'done', data: { content: 'Hello.' } });
+    expect(live).toMatchObject({ text: 'Hello.', done: true, status: null });
   });
 
-  it('done replaces the text with the reviewed reply; unknown events change nothing', () => {
-    let live = applyStreamEvent(emptyLive('x'), {
-      event: 'delta',
-      data: { text: 'You led a team of 12. Hi' },
-    });
-    const same = applyStreamEvent(live, { event: 'start', data: {} });
-    expect(same).toBe(live);
-    live = applyStreamEvent(live, { event: 'done', data: { content: 'Hi' } });
-    expect(live).toMatchObject({ text: 'Hi', done: true });
-    // A done without content keeps what was streamed.
-    const kept = applyStreamEvent(
-      applyStreamEvent(emptyLive('x'), { event: 'delta', data: { text: 'abc' } }),
-      { event: 'done', data: {} },
-    );
-    expect(kept).toMatchObject({ text: 'abc', done: true });
+  it('ignores events it does not know (tool, memory)', () => {
+    const live = emptyLive('hi');
+    expect(applyStreamEvent(live, { event: 'tool', data: { name: 'x' } })).toBe(live);
+    expect(applyStreamEvent(live, { event: 'memory', data: {} })).toBe(live);
   });
 });
 
-describe('actionStatus', () => {
-  it('labels every status', () => {
-    expect(actionStatus(action()).label).toBe('Needs your OK');
-    expect(actionStatus(action({ status: 'confirmed' })).label).toBe('Running');
-    expect(
-      actionStatus(action({ status: 'succeeded', authorization: 'user_confirmed' })).label,
-    ).toBe('Done');
-    expect(actionStatus(action({ status: 'succeeded', authorization: 'autopilot' })).label).toBe(
-      'Done on Autopilot',
-    );
-    expect(actionStatus(action({ status: 'failed' })).tone).toBe('danger');
-    expect(actionStatus(action({ status: 'cancelled' })).label).toBe('Cancelled');
-    expect(actionStatus(action({ status: 'expired' })).label).toBe('Expired');
+describe('action lines', () => {
+  it('says what happened in one line', () => {
+    expect(actionLine(action({ status: 'succeeded', outcome: 'Created it.' }))).toBe('Created it.');
+    expect(actionLine(action({ status: 'cancelled' }))).toMatch(/^Skipped/);
+    expect(actionLine(action({ status: 'expired' }))).toMatch(/^Expired/);
+    expect(actionLine(action({ status: 'failed' }))).toMatch(/^Didn’t go through/);
   });
 });

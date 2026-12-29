@@ -230,3 +230,14 @@ export function fieldError(failure: ApiFailure | null, field: string): string | 
   );
   return hit?.message;
 }
+
+/** The first useful message of a failure (a field's validation issue, else the message). */
+export function firstError(failure: ApiFailure | null): string | null {
+  if (!failure) return null;
+  const d = failure.error.details;
+  if (failure.error.code === 'VALIDATION_ERROR' && Array.isArray(d) && d[0]) {
+    const issue = d[0] as { path?: string; message?: string };
+    return `${issue.path?.replace(/^value\./, '') ?? 'value'}: ${issue.message ?? 'invalid'}`;
+  }
+  return failure.error.message;
+}

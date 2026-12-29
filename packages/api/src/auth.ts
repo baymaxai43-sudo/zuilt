@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createClient, type AuthError, type User } from '@supabase/supabase-js';
 import type { ServerEnv } from '@zuilt/config';
 import { AppError, ConfigError } from '@zuilt/errors';
@@ -82,10 +83,55 @@ export function supabaseTokenVerifier(config: SupabaseAuthConfig): TokenVerifier
     const client = createClient(config.url, config.anonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
-    verifier = { getUser: (token) => client.auth.getUser(token) };
+    verifier = cachingVerifier((token) => client.auth.getUser(token));
     verifiers.set(key, verifier);
   }
   return verifier;
+}
+
+/** How long a token the Auth server accepted is trusted without asking again. */
+export const VERIFIED_TOKEN_TTL_MS = 60_000;
+const MAX_CACHED_TOKENS = 5_000;
+
+/** The token's own expiry (ms), read only to bound the cache; the token was verified. */
+function tokenExpiry(token: string): number | null {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString());
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remember accepted tokens for a minute (keyed by a hash, never the token itself), so a
+ * page that makes several API calls verifies its token with the Auth server once, not on
+ * every call. Refusals and errors are never cached. Trade-off: a token revoked on the
+ * Auth server keeps working here for at most VERIFIED_TOKEN_TTL_MS.
+ */
+export function cachingVerifier(
+  getUser: TokenVerifier['getUser'],
+  now: () => number = Date.now,
+): TokenVerifier {
+  const cache = new Map<string, { user: User; until: number }>();
+  return {
+    async getUser(token) {
+      const key = createHash('sha256').update(token).digest('hex');
+      const hit = cache.get(key);
+      if (hit && hit.until > now()) return { data: { user: hit.user }, error: null };
+      cache.delete(key);
+      const result = await getUser(token);
+      if (!result.error && result.data.user) {
+        const exp = tokenExpiry(token);
+        const until = Math.min(now() + VERIFIED_TOKEN_TTL_MS, exp ?? Infinity);
+        if (until > now()) {
+          if (cache.size >= MAX_CACHED_TOKENS) cache.delete(cache.keys().next().value!);
+          cache.set(key, { user: result.data.user, until });
+        }
+      }
+      return result;
+    },
+  };
 }
 
 /** Bearer-token gateway for one request. getUser() runs at most once per request. */

@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadServerEnv } from '@zuilt/config';
 import {
   bearerToken,
+  cachingVerifier,
   createBearerAuthGateway,
   supabaseAuthConfig,
   supabaseTokenVerifier,
@@ -168,5 +169,52 @@ describe('supabaseTokenVerifier (real supabase-js against a local fake Auth API)
     ]);
     // Only the public anon key is ever sent as the API key.
     expect(new Set(seen.map((s) => s.apikey))).toEqual(new Set([ANON_KEY]));
+  });
+});
+
+describe('cachingVerifier', () => {
+  const user = { id: 'u1', email: 'a@b.test', email_confirmed_at: 'x' } as never;
+  const token = (expSeconds: number) =>
+    `h.${Buffer.from(JSON.stringify({ exp: expSeconds })).toString('base64url')}.s`;
+
+  it('asks the Auth server once per token per minute and never caches refusals', async () => {
+    let calls = 0;
+    let t = 1_000_000;
+    const v = cachingVerifier(
+      async (tok) => {
+        calls++;
+        return tok.includes('bad')
+          ? ({ data: { user: null }, error: { name: 'AuthApiError', status: 401 } } as never)
+          : { data: { user }, error: null };
+      },
+      () => t,
+    );
+    const good = token(t / 1000 + 3600);
+    await v.getUser(good);
+    await v.getUser(good);
+    expect(calls).toBe(1);
+    t += 61_000;
+    await v.getUser(good);
+    expect(calls).toBe(2);
+    await v.getUser('bad.token');
+    await v.getUser('bad.token');
+    expect(calls).toBe(4);
+  });
+
+  it('never trusts a token past its own expiry', async () => {
+    let calls = 0;
+    let t = 1_000_000;
+    const v = cachingVerifier(
+      async () => {
+        calls++;
+        return { data: { user }, error: null };
+      },
+      () => t,
+    );
+    const soon = token(t / 1000 + 5);
+    await v.getUser(soon);
+    t += 6_000;
+    await v.getUser(soon);
+    expect(calls).toBe(2);
   });
 });

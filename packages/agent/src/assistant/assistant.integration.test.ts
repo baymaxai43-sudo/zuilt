@@ -827,18 +827,25 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
         : { text: 'Continuing.' },
     );
     await turn(owner, provider, c.id, 'Where were we?');
-    const [conv] = await sql<{ summary: string; summary_through_seq: string }[]>`
-      select summary, summary_through_seq from public.agent_conversations where id = ${c.id}`;
+    // The summary is written after the reply (never on the way to the first word).
+    let conv: { summary: string | null; summary_through_seq: string | null } | undefined;
+    for (let i = 0; i < 100; i++) {
+      [conv] = await sql<{ summary: string | null; summary_through_seq: string | null }[]>`
+        select summary, summary_through_seq from public.agent_conversations where id = ${c.id}`;
+      if (conv?.summary) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
     expect(conv!.summary).toBe('The member discussed thirty numbered messages.');
-    const main = provider.requests.find((r) => !r.messages[0]!.content.startsWith('Summarise'))!;
-    const prompt = main.messages.map((m) => m.content).join('\n');
-    expect(prompt).toContain('EARLIER IN THIS CONVERSATION');
-    expect(prompt).toContain('Message number 29');
-    expect(prompt).not.toContain('Message number 3\n');
-    // Next turn: no new summary needed yet.
+    const first = provider.requests.find((r) => !r.messages[0]!.content.startsWith('Summarise'))!;
+    expect(first.messages.map((m) => m.content).join('\n')).toContain('Message number 29');
+    // Next turn: the stored summary is used and no new summary is needed yet.
     const again = ai(() => ({ text: 'Yes.' }));
     await turn(owner, again, c.id, 'Ok');
     expect(again.requests.some((r) => r.messages[0]!.content.startsWith('Summarise'))).toBe(false);
+    const prompt = again.requests[0]!.messages.map((m) => m.content).join('\n');
+    expect(prompt).toContain('EARLIER IN THIS CONVERSATION');
+    expect(prompt).toContain('Message number 29');
+    expect(prompt).not.toContain('Message number 3\n');
   });
 
   it('briefing: pending approvals, follow-ups due, drafts, campaigns, next steps', async () => {

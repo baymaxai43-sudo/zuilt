@@ -50,4 +50,10 @@ export const answerClarificationInput = z
   })
   .strict();
 
-export const conversationListQuery = z.object({ campaignId: uuidParam.optional() }).strict();
+export const conversationListQuery = z
+  .object({
+    campaignId: uuidParam.optional(),
+    /** Newest first; the sidebar's recent chats ask for a few. */
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .strict();

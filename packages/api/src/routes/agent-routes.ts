@@ -98,11 +98,19 @@ export function createAgentRoutes(services: ApiServices) {
     ConversationDetail &
       ConversationExtras & { assessment: unknown; aiConfigured: boolean; running: boolean }
   > {
-    const d = await getConversationDetail(sql, actor, workspaceId, conversationId);
-    const [{ assessment }, extras] = await Promise.all([
-      assessConversation(sql, actor, d.conversation),
+    // Messages and cards are read together. The rule checks are a nicety: a thread must
+    // always open, so a failure there is logged and the thread opens without them.
+    const [d, extras] = await Promise.all([
+      getConversationDetail(sql, actor, workspaceId, conversationId),
       getConversationExtras(sql, actor, conversationId),
     ]);
+    const assessment = await assessConversation(sql, actor, d.conversation).then(
+      (r) => r.assessment as unknown,
+      (error: unknown) => {
+        log().warn('conversation checks unavailable', { conversationId, err: error });
+        return { requirements: [], blocked: false, questions: [] };
+      },
+    );
     return {
       ...d,
       ...extras,
@@ -139,7 +147,10 @@ export function createAgentRoutes(services: ApiServices) {
       );
       return {
         data: {
-          conversations: await listConversations(sql, actor, workspaceId, query),
+          conversations: (await listConversations(sql, actor, workspaceId, query)).map((c) => ({
+            ...c,
+            running: runningTurns.isRunning(c.id),
+          })),
           aiConfigured: aiConfigured(),
         },
       };

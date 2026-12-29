@@ -141,7 +141,7 @@ export const runCvIntelligenceSpecialist: SpecialistRunner = async (input) => {
     parts.push(
       input.campaignId
         ? 'This campaign has no CV selected yet.'
-        : 'There are no CVs in the CV Library yet.',
+        : 'No CV has been added yet. Attach one in the chat.',
     );
   } else {
     const primary = cvs.find((c) => c.isPrimary);

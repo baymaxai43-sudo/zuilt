@@ -114,7 +114,7 @@ export function assessContext(ctx: AgentContext, memory: ScopeMemory): Assessmen
         label: 'CV for this campaign',
         status: 'missing',
         blocking: true,
-        detail: 'Upload a CV in the CV Library, then select it for this campaign.',
+        detail: 'Attach a CV in the chat.',
       });
     }
 
@@ -301,7 +301,7 @@ export function assessContext(ctx: AgentContext, memory: ScopeMemory): Assessmen
       label: 'A CV',
       status: readyCvs > 0 ? 'satisfied' : 'missing',
       blocking: true,
-      detail: readyCvs > 0 ? `${readyCvs} CV(s) in the library.` : 'Upload a CV in the CV Library.',
+      detail: readyCvs > 0 ? `${readyCvs} CV(s) in the library.` : 'Attach a CV in the chat.',
     });
     need({
       key: 'profile_skills',

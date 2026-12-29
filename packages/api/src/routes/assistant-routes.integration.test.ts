@@ -12,6 +12,7 @@ import { loadServerEnv } from '@zuilt/config';
 import { createTestDatabase, type TestDatabase } from '@zuilt/db/testing';
 import { UnconfiguredPortfolioAdapter } from '@zuilt/identity';
 import { createLogger } from '@zuilt/logger';
+import { createSpecialistJobHandler, SPECIALIST_RUNNERS } from '@zuilt/agent';
 import { FakeAuth } from '../test/fake-auth';
 import { API_ORIGIN, ORIGIN, TestBrowser } from '../test/browser';
 import { createRoutes, type Routes } from './routes';
@@ -157,7 +158,20 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
               { name: 'list_campaigns', args: {} },
               {
                 name: 'create_campaign',
-                args: { name: 'Data roles', targetRole: 'Data Analyst' },
+                args: {
+                  name: 'Data roles',
+                  targetRole: 'Data Analyst',
+                  targetIndustry: 'Fintech',
+                  targetLocation: 'Lagos, Nigeria',
+                  workArrangements: ['remote', 'hybrid'],
+                  employmentTypes: ['full_time'],
+                  experienceLevel: 'junior',
+                  targetCompanies: ['Paystack'],
+                  excludedCompanies: [],
+                  requiredSkills: ['SQL', 'Python'],
+                  preferredSkills: ['Power BI'],
+                  instructions: 'Prefer startups.',
+                },
               },
             ],
           },
@@ -174,6 +188,9 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     expect(names[0]).toBe('start');
     expect(names.at(-1)).toBe('done');
     expect(names).toEqual(expect.arrayContaining(['delta', 'tool', 'action']));
+    // A status line comes right after start, before any model text.
+    expect(names[1]).toBe('status');
+    expect(res.events[1]!.data).toMatchObject({ text: 'Reading your profile…' });
     const action = res.events.find((e) => e.event === 'action')!.data.action as {
       id: string;
       status: string;
@@ -205,6 +222,31 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
       body: {},
     });
     expect(again.status).toBe(409);
+    // Reloading the thread after a confirm must still work (regression: permanent 500).
+    const reloaded = await owner.browser.call(routes.getConversation, { params: c });
+    expect(reloaded.status).toBe(200);
+    // …and still after the background step the turn queued has run (the worker's path).
+    const handler = createSpecialistJobHandler({ sql: db.sql, runners: SPECIALIST_RUNNERS });
+    const jobs = await db.sql<
+      { id: string; type: string; payload: never; attempt: number; lease_token: string }[]
+    >`select * from private.claim_background_jobs('test-worker', 20, 60)`;
+    for (const job of jobs) {
+      await handler.handle(
+        {
+          id: job.id,
+          type: job.type,
+          payload: job.payload,
+          attempt: job.attempt,
+          leaseToken: job.lease_token,
+        },
+        { signal: new AbortController().signal, log: () => {} },
+      );
+      await db.sql`select private.complete_background_job(${job.id}, ${job.lease_token})`;
+    }
+    const afterJobs = await owner.browser.call(routes.getConversation, { params: c });
+    expect(afterJobs.status).toBe(200);
+    expect(afterJobs.body.data.messages.at(-1)).toMatchObject({ kind: 'notice' });
+    expect(reloaded.body.data.actions).toMatchObject([{ id: action.id, status: 'succeeded' }]);
     expect(
       (
         await owner.browser.call(routes.cancelAgentAction, {
@@ -231,8 +273,13 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     const w = { workspaceId: ws };
     const conv = await owner.browser.call(routes.createConversation, { params: w, body: {} });
     const c = { ...w, conversationId: conv.body.data.conversation.id as string };
-    ai = new TestOnlyScriptedAiProvider(() => ({ hang: true, text: 'Partial answer' }));
+    const hanging = new TestOnlyScriptedAiProvider(() => ({ hang: true, text: 'Partial answer' }));
+    ai = hanging;
     const pending = stream(owner.browser, c, { content: 'Long question' });
+    // Stop once the reply is being written (the model was asked).
+    for (let i = 0; i < 200 && hanging.requests.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     let cancelled = false;
     for (let i = 0; i < 50 && !cancelled; i++) {
       await new Promise((r) => setTimeout(r, 20));
@@ -265,6 +312,15 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     await new Promise((r) => setTimeout(r, 100));
     const still = await owner.browser.call(routes.getConversation, { params: c });
     expect(still.body.data.running).toBe(true);
+    // The recent-chats list marks it as working.
+    const recent = await owner.browser.call(routes.listConversations, {
+      params: w,
+      path: '/api/test?limit=5',
+    });
+    expect(recent.status).toBe(200);
+    expect(recent.body.data.conversations).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: c.conversationId, running: true })]),
+    );
     let stopped = false;
     for (let i = 0; i < 50 && !stopped; i++) {
       stopped = (await owner.browser.call(routes.cancelAgentTurn, { params: c, body: {} })).body

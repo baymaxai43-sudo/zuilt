@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { REMOVED_PAGES } from './src/lib/navigation';
 
 const securityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -25,6 +26,13 @@ const nextConfig: NextConfig = {
     '@zuilt/integrations',
   ],
   typedRoutes: true,
+  // Pages removed in the one-flow chat upgrade: old links land in the chat.
+  async redirects() {
+    return [
+      { source: '/app', destination: '/app/agent', permanent: false },
+      ...REMOVED_PAGES.map((p) => ({ ...p, permanent: false })),
+    ];
+  },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
