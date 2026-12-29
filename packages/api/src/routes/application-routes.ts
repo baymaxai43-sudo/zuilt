@@ -71,6 +71,7 @@ export function createApplicationRoutes(services: ApiServices) {
   const detail = async (s: Awaited<ReturnType<typeof scope>>, applicationId: string) =>
     getApplication(s.sql, s.actor, s.workspaceId, applicationId, {
       aiConfigured: services.identity().ai.isConfigured(),
+      emailSending: (services.gmail?.() ?? null) !== null,
     });
 
   return {

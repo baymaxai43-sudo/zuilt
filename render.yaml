@@ -50,3 +50,15 @@ services:
         sync: false
       - key: SERPER_API_KEY
         sync: false
+      # M10 Gmail sending (send-only). All four or Gmail reports "not configured";
+      # setup in docs/gmail-setup.md. The redirect URI is this service's
+      # https://<host>/api/integrations/gmail/callback, registered in Google Cloud.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+      # 32 random bytes, base64 (openssl rand -base64 32). Changing it forces reconnects.
+      - key: ENCRYPTION_KEY
+        sync: false

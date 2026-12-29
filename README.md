@@ -154,6 +154,15 @@ rejected at startup.
   app's exact https origin, comma-separated if several), `DATABASE_URL`, `DATABASE_SSL=require`,
   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`,
   `FIRECRAWL_API_KEY`, `SERPER_API_KEY`. Rumpty sets `PORT`. Secrets are declared `sync: false`.
+  `APP_URL` on Rumpty is the **web app's** URL (invitation links and the Gmail callback send people
+  there).
+- **Gmail sending (M10) → Rumpty only.** Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+  `GOOGLE_OAUTH_REDIRECT_URI` (`https://<backend host>/api/integrations/gmail/callback`, registered
+  in Google Cloud) and `ENCRYPTION_KEY` (`openssl rand -base64 32`). All four or Gmail stays "not
+  configured" (logged by variable name at start; nothing crashes); `/health` reports
+  `integrations.gmail.configured`. Apply the M9 and M10 migrations first. Step by step, including
+  the Google Cloud Console and the 7-day token limit of unpublished apps:
+  [docs/gmail-setup.md](docs/gmail-setup.md).
 - **Migrations** are a manual, idempotent step from a trusted machine:
   `DATABASE_URL=… DATABASE_SSL=require pnpm db:migrate`. CI and the deployments never migrate the live
   database.
@@ -173,6 +182,7 @@ PR descriptions follow [the template](.github/pull_request_template.md).
 - [Milestones and owner decisions](docs/milestones.md)
 
 - [Architecture](docs/architecture.md)
+- [Gmail setup](docs/gmail-setup.md)
 - [API](docs/api.md)
 - [Implementation log](docs/implementation-log.md)
 - [Deferred work and tests](docs/deferred.md)

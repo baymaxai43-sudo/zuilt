@@ -30,7 +30,11 @@ export type ApplicationErrorReason =
   | 'ungrounded_output'
   | 'ai_invalid_output'
   | 'ai_failed'
-  | 'campaign_not_active';
+  | 'campaign_not_active'
+  | 'follow_up_not_found'
+  | 'follow_up_closed'
+  | 'follow_up_sending'
+  | 'invalid_follow_up';
 
 const REASONS: Record<ApplicationErrorReason, { code: ErrorCode; message: string }> = {
   application_not_found: { code: 'NOT_FOUND', message: 'Application not found.' },
@@ -103,6 +107,20 @@ const REASONS: Record<ApplicationErrorReason, { code: ErrorCode; message: string
   campaign_not_active: {
     code: 'CONFLICT',
     message: 'Resume the campaign first: external actions are only prepared for active campaigns.',
+  },
+  follow_up_not_found: { code: 'NOT_FOUND', message: 'Follow-up not found.' },
+  follow_up_closed: {
+    code: 'CONFLICT',
+    message: 'This follow-up was already sent, cancelled or closed.',
+  },
+  follow_up_sending: {
+    code: 'CONFLICT',
+    message: 'This follow-up is being sent right now and can no longer be cancelled.',
+  },
+  invalid_follow_up: {
+    code: 'VALIDATION_ERROR',
+    message:
+      'Check the follow-up: a valid email address and a time between now and 180 days from now.',
   },
   ai_failed: {
     code: 'UPSTREAM_ERROR',

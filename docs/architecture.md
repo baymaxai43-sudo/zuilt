@@ -70,6 +70,15 @@ bundles them with tsup, tests run them directly with Vitest. TypeScript is `stri
   `not_configured` and `/api/health` shows `opportunitySearch: false`. `SERPER_API_URL` defaults to
   the provider's search endpoint. Listing pages are read with the M4 Firecrawl fetcher
   (`FIRECRAWL_API_KEY`); without it listings are kept as unverified search results.
+- M10: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` and `ENCRYPTION_KEY`
+  (backend only) turn on Gmail sending. They are optional in the schema and checked together by
+  `gmailConfiguration()`: all four set and valid → configured; any missing → not configured; present
+  but unusable (`ENCRYPTION_KEY` not 32 bytes of base64, redirect URI not https in production or not
+  ending with `/api/integrations/gmail/callback`, odd client id/secret) → not configured. Never a
+  startup failure. `gmailStartupReport()` logs one line at start naming the missing or malformed
+  variables (never values) and warns when `APP_URL` points at the backend or localhost (the
+  callback sends members to `APP_URL`). `/health` reports `integrations.gmail.configured` in every
+  environment. Setup: [gmail-setup.md](gmail-setup.md).
 - `GEMINI_MODEL` is set by the owner in the environment; the code default (`gemini-2.5-flash`) is
   retired and only applies when the variable is unset.
 - The proxy reads the Supabase variables at runtime through `loadPublicEnv(process.env)`, and the root
@@ -376,6 +385,24 @@ the automation mode at the time, outcome and 24 h expiry). `agent_conversations`
 functions; `propose_agent_action` re-checks the conversation scope (campaign chats only touch their
 campaign) and decides Autopilot (`agent_action_autopilot_eligible` + M9 Autopilot conditions).
 
+### 7.9 M10 schema (`20261231000000_integrations_durable_execution.sql`)
+
+`integration_connections` (one per member, workspace and provider `gmail`: status connected /
+reconnect_required / disconnected, scopes, revoke result; readable only by its member),
+`integration_credentials` (the AES-256-GCM-encrypted refresh token; **no API-role access**),
+`integration_oauth_states` (sha256 of the state, encrypted PKCE verifier, 10 minute expiry, single
+use; no API-role access), `approval_executions` (one per approval — the idempotency key — with
+queued → sending → sent, or waiting_for_connection / failed / outcome_unknown / skipped / cancelled;
+workspace members read), `follow_ups` (scheduled follow-up emails, each backed by a `send_followup`
+approval), `background_job_dead_letters` (jobs that exhausted their attempts; no API-role access).
+Queue: job type `approval.execute`, `background_jobs.heartbeat_at`, worker functions
+`heartbeat_background_job` and `recover_background_jobs`. `approvals.execution_status` gains
+`in_progress`; a deferred trigger queues the execution when an approval becomes approved and cancels
+it when the approval closes. Member functions: `begin_integration_oauth`, `disconnect_integration`,
+`schedule_follow_up`, `cancel_follow_up`; backend-only: `consume_integration_oauth_state`,
+`save_integration_connection`, `integration_credential_for`, `begin_approval_execution`,
+`finish_approval_execution`.
+
 ## 8. Health
 
 `GET /health` (and the same report at `GET /api/health`) on the backend service = liveness +
@@ -383,7 +410,8 @@ readiness, with `service: "zuilt-api"`; Rumpty's health check uses `/health`. Th
 migration, bounded by `HEALTH_DB_TIMEOUT_MS`. Outcomes: `ok` (200), `degraded` when `DATABASE_URL` is
 not set (200), `unhealthy` when the DB is down or times out (503). Error text from the driver is logged
 (redacted), never returned. Outside production the report includes `configuration` (booleans only,
-including `corsOrigins`). `GET /api/health/live` never touches the DB; the web app serves its own
+including `corsOrigins` and `gmail`). In every environment it includes
+`integrations: { gmail: { configured } }` (a boolean, M10). `GET /api/health/live` never touches the DB; the web app serves its own
 `/api/health/live` (it has no database to report on).
 
 ## 9. AI provider abstraction
@@ -786,7 +814,40 @@ dismiss. Campaign cards show real opportunity counts and the last run.
   letter) and Communication (outreach drafts) run in the worker as the requesting member through the
   same services; they never request or grant approvals.
 
-## 11h. Agent as a personal assistant
+## 11h. Integrations and durable execution (M10)
+
+- **Package `@zuilt/integrations`**: `google-oauth.ts` (authorisation URL with `gmail.send` only,
+  PKCE S256, code exchange that requires the send scope and a refresh token, refresh, revoke; HTTP
+  through an injectable `fetch`), `gmail.ts` (`users.messages.send`, outcome classification),
+  `mime.ts` (UTF-8 RFC 5322 builder, header-injection safe, threading headers), `compose.ts`
+  (exactly the approved text), `crypto.ts` (`TokenCipher`, AES-256-GCM with associated data binding
+  each ciphertext to member, workspace and purpose), `connections.ts` (status, connect, callback,
+  disconnect), `execution.ts` (the `approval.execute` job handler), `runtime.ts`
+  (`gmailRuntimeFromEnv`, the only place the four variables are read), `testing.ts` (TEST-ONLY
+  `FakeGoogle`). Routes in `packages/api/src/routes/integration-routes.ts`.
+- **Connection.** Per member and workspace, send-only; never a sign-in method, never reads mail.
+  Connect stores the state's hash and the encrypted verifier; the callback consumes the state first
+  (replays do nothing), exchanges the code, checks the scope, stores the encrypted refresh token and
+  redirects to `APP_URL/app/settings/integrations`. Access tokens live only in memory for one send.
+- **At most once.** `begin_approval_execution` re-checks the approval under the campaign,
+  application, approval and execution locks (still approved, covered drafts still the latest with
+  the approved hashes, `payload_sha256` recomputed, campaign active, Autopilot setter still
+  owner/admin or approver still a member, sender still a member and connected), marks the execution
+  `sending` and **commits before Gmail is called**. The handler re-checks its lease, sends once and
+  records the outcome under a send token. Only definite non-sends (4xx refusals, network errors
+  before connecting, rate limits) are retried with backoff; 5xx, timeouts and crashes become
+  `outcome_unknown` and are never re-sent. `recover_background_jobs` runs when a worker starts.
+- **Reconnect.** `invalid_grant` on refresh (revoked access, or the 7-day expiry of Testing-mode
+  OAuth apps) marks the connection `reconnect_required`; the execution waits
+  (`waiting_for_connection`, `gmail_reconnect_required`) and is re-queued when the member reconnects.
+- **Follow-ups** are `send_followup` approvals with a `scheduled_for`; they are sent in the same
+  Gmail thread and can be cancelled until sending starts. Applications sent to an email address are
+  marked applied via ZUILT.
+- **Web**: Settings → Integrations (`/app/settings/integrations`) shows the member's Gmail status
+  with connect / reconnect / disconnect; the application page shows each approval's execution and
+  follow-ups.
+
+## 11i. Agent as a personal assistant
 
 Code: `packages/agent/src/assistant/` (`engine.ts`, `tools.ts`, `actions.ts`, `memory.ts`,
 `briefing.ts`, `prompt.ts`, `reply.ts`, `turns.ts`), routes in `agent-routes.ts`, UI in
@@ -831,15 +892,16 @@ Code: `packages/agent/src/assistant/` (`engine.ts`, `tools.ts`, `actions.ts`, `m
 re-run to prove idempotency) → tests including DB integration tests → build → backend smoke
 (`--once`) → backend production bundle (`pnpm deploy --prod` + the tsup bundle, as the Dockerfile
 builds it, `--once`) → backend API smoke (`/health` and `/api/health` report `ok` and migration
-`20261230100000`; CORS preflight `204` for the web origin, `403` for others; protected routes answer
-`CONFIG_ERROR` because CI has no Supabase project; cross-site writes to M3–M9 and assistant routes `403`; `404` and
+`20261231000000` and `integrations.gmail.configured: false`; CORS preflight `204` for the web origin, `403` for others; protected routes answer
+`CONFIG_ERROR` because CI has no Supabase project; cross-site writes to M3–M10 and assistant routes `403`; the Gmail callback
+without configuration redirects `303` with `reason=not_configured`; `404` and
 `405` envelopes) → web smoke (`next start` **without** `DATABASE_URL`, `NEXT_PUBLIC_API_URL` pointing at
 the backend: `/login` and `/register` 200, every `/app*` and onboarding page redirects, `/invite/<token>`
 renders "Invitation not found" read through the API, `/api/me` is `404` on the web origin, cross-site
 writes to the web's own cookie routes `403`). DB integration suites create and drop their own databases
 on the service container.
 
-## 14. Architectural decisions (M1–M9, agent PA)
+## 14. Architectural decisions (M1–M10, agent PA)
 
 | Decision                                                                                             | Why                                                                                    | Impact                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -884,6 +946,8 @@ on the service container.
 | Agent PA: action tools become DB-authorised proposals (confirm cards); Autopilot decided in SQL      | "Ask first" by default; Autopilot must not be forgeable by the model or the client     | A new action tool needs code + (if Autopilot-eligible) a migration changing `agent_action_autopilot_eligible`                       |
 | Agent PA: external sends stay M9 approvals, never agent actions                                      | One approval path with hashes and Autopilot rules; M10 executes once                   | The agent can only request approval; it cannot send                                                                                 |
 | Agent PA: streaming over SSE on the existing HTTP server, Stop via a per-process registry            | No extra infrastructure; the backend is one Rumpty service                             | With several instances the explicit cancel needs sticky routing or a shared store (connection close still cancels)                  |
+| M10: Gmail send-only (`gmail.send`), per member, tokens encrypted by the backend                     | Owner scope; least privilege; a database leak reveals no usable token                  | Losing `ENCRYPTION_KEY` forces reconnects; gmail.send needs Google verification for production                                      |
+| M10: commit "sending" before calling Gmail; unknown outcomes never retried                           | An email must never go out twice                                                       | A crash mid-send asks the member to check their Sent folder instead of re-sending                                                   |
 
 ## 15. Deployment
 
@@ -902,7 +966,9 @@ The web app and the backend deploy separately:
   Variables: `APP_ENV=production`, `APP_URL`, `CORS_ALLOWED_ORIGINS` (the web app's exact https
   origin(s)), `DATABASE_URL`, `DATABASE_SSL=require`, `NEXT_PUBLIC_SUPABASE_URL`,
   `NEXT_PUBLIC_SUPABASE_ANON_KEY` (token verification and storage as the user), `GEMINI_API_KEY`,
-  `GEMINI_MODEL`, `FIRECRAWL_API_KEY`, `SERPER_API_KEY`; `PORT` is set by Rumpty. Secrets are declared
+  `GEMINI_MODEL`, `FIRECRAWL_API_KEY`, `SERPER_API_KEY`, and for Gmail (M10) `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `ENCRYPTION_KEY` (see
+  [gmail-setup.md](gmail-setup.md); `APP_URL` must be the web app's URL); `PORT` is set by Rumpty. Secrets are declared
   `sync: false` (values are entered in Rumpty, never committed). Without `DATABASE_URL` (development)
   the API reports `degraded` and the worker idles.
 - **Migrations are a manual step**, never run by CI or by either deployment:

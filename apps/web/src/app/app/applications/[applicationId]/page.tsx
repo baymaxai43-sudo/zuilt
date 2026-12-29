@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AppError } from '@zuilt/errors';
 import type { ApplicationDetail } from '@zuilt/applications';
+import type { GmailIntegrationView } from '@zuilt/integrations/model';
 import { uuidParam } from '@zuilt/workspaces/schemas';
 import { ApplicationWorkspace, StageBadge } from '@/components/applications';
 import { backendData } from '@/lib/server/backend';
@@ -13,7 +14,7 @@ export const dynamic = 'force-dynamic';
 
 type Props = { params: Promise<{ applicationId: string }> };
 
-/** One application: CV, grounded drafts, approvals, tracking and history (M9). */
+/** One application: CV, grounded drafts, approvals (sent from Gmail, M10), follow-ups, tracking and history. */
 export default async function ApplicationPage({ params }: Props) {
   const { applicationId: raw } = await params;
   const parsed = uuidParam.safeParse(raw);
@@ -21,10 +22,19 @@ export default async function ApplicationPage({ params }: Props) {
   const viewer = await requireAppViewer(`/app/applications/${parsed.data}`);
   const { active } = viewer;
   let detail: ApplicationDetail;
+  let gmail: GmailIntegrationView | null = null;
   try {
-    detail = await backendData<ApplicationDetail>(
-      `/api/workspaces/${active.workspaceId}/applications/${parsed.data}`,
-    );
+    const [d, g] = await Promise.all([
+      backendData<ApplicationDetail>(
+        `/api/workspaces/${active.workspaceId}/applications/${parsed.data}`,
+      ),
+      // The viewer's own Gmail connection; the page still works if this read fails.
+      backendData<{ gmail: GmailIntegrationView }>(
+        `/api/workspaces/${active.workspaceId}/integrations`,
+      ).catch(() => null),
+    ]);
+    detail = d;
+    gmail = g?.gmail ?? null;
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
     throw error;
@@ -70,7 +80,12 @@ export default async function ApplicationPage({ params }: Props) {
           {o.match ? ` · ${o.match.score}/100 rule-based estimate` : ''}
         </p>
       </div>
-      <ApplicationWorkspace workspaceId={active.workspaceId} detail={detail} canChangeAutomation />
+      <ApplicationWorkspace
+        workspaceId={active.workspaceId}
+        detail={detail}
+        canChangeAutomation
+        gmailStatus={gmail?.status ?? 'not_configured'}
+      />
     </div>
   );
 }

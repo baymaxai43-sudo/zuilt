@@ -9,6 +9,7 @@ import type {
   ApprovalView,
   DocumentContent,
   DocumentView,
+  FollowUpView,
   Segment,
 } from '@zuilt/applications';
 import {
@@ -19,7 +20,9 @@ import {
   DECISION_REASON_COPY,
   DOCUMENT_KIND_COPY,
   DOCUMENT_KINDS,
-  EXECUTION_NOTICE,
+  canDraft,
+  executionNotice,
+  isClosed,
   isPreparing,
   MESSAGE_CHANNELS,
   nextStages,
@@ -34,6 +37,11 @@ import {
   type AutomationMode,
   type ExternalActionType,
 } from '@zuilt/campaigns/model';
+import {
+  EXECUTION_COPY,
+  executionExplanation,
+  type IntegrationStatus,
+} from '@zuilt/integrations/model';
 import { api } from '@/lib/client/api';
 import {
   Alert,
@@ -52,7 +60,8 @@ import {
  * Application workspace (spec §9 "Application preparation", §11 approvals, M9). Drafts
  * are written only from information the user provided or verified, and every statement
  * shows what it rests on; anything that could not be traced is listed as removed.
- * Approvals record authorisation only — nothing is sent from ZUILT in this version.
+ * Approved emails are sent by ZUILT with the requester's Gmail (M10), once and exactly as
+ * approved; the approval card shows where each one stands.
  */
 
 const when = (iso: string) =>
@@ -337,7 +346,7 @@ function DraftPanel({
   onChanged: () => void;
 }) {
   const doc = detail.documents.find((d) => d.kind === kind) ?? null;
-  const editable = isPreparing(detail.application.stage);
+  const editable = canDraft(detail.application.stage, kind);
   const base = `/api/workspaces/${workspaceId}/applications/${detail.application.id}/documents`;
   const message = kind === 'outreach_message' || kind === 'follow_up_message';
   const [busy, setBusy] = useState(false);
@@ -503,6 +512,50 @@ function DraftPanel({
   );
 }
 
+const EXECUTION_TONE: Record<string, BadgeTone> = {
+  neutral: 'neutral',
+  brand: 'brand',
+  success: 'success',
+  warning: 'warning',
+  danger: 'danger',
+};
+
+/** Where an approved action stands: queued, waiting for Gmail, sent, or why it was not. */
+function ExecutionLine({ approval }: { approval: ApprovalView }) {
+  const x = approval.execution;
+  if (!x) {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        {approval.executionStatus === 'not_started'
+          ? 'ZUILT does not carry out this kind of action itself: do it yourself, then mark the application.'
+          : null}
+      </p>
+    );
+  }
+  const copy = EXECUTION_COPY[x.status];
+  const explanation = executionExplanation(x.status, x.reason);
+  const scheduled =
+    x.status === 'queued' && new Date(x.scheduledFor).getTime() > Date.now() + 60_000;
+  return (
+    <div className="mt-2 flex flex-col gap-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={EXECUTION_TONE[copy.tone] ?? 'neutral'}>
+          {scheduled ? `Scheduled for ${when(x.scheduledFor)}` : copy.label}
+        </Badge>
+        {x.finishedAt && x.status === 'sent' ? (
+          <span className="text-muted">{when(x.finishedAt)}</span>
+        ) : null}
+      </div>
+      {explanation ? <p className="text-muted">{explanation}</p> : null}
+      {x.status === 'waiting_for_connection' ? (
+        <Link href={'/app/settings/integrations' as Route} className="font-semibold text-brand">
+          Open Integrations
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
 function ApprovalCard({
   workspaceId,
   approval,
@@ -570,11 +623,7 @@ function ApprovalCard({
         </p>
       ) : null}
       {approval.decisionNote ? <p className="mt-1">Note: {approval.decisionNote}</p> : null}
-      {approval.status === 'approved' ? (
-        <p className="mt-2 text-xs text-muted">
-          Not sent — sending from ZUILT is not available yet.
-        </p>
-      ) : null}
+      {approval.status === 'approved' ? <ExecutionLine approval={approval} /> : null}
       {error ? (
         <div className="mt-2">
           <Alert>{error}</Alert>
@@ -666,8 +715,14 @@ function RequestApproval({
   detail: ApplicationDetail;
   onChanged: () => void;
 }) {
-  const [action, setAction] = useState<ExternalActionType>('submit_application');
-  const [destination, setDestination] = useState(detail.opportunity.applicationUrl);
+  const preparing = isPreparing(detail.application.stage);
+  const actions = EXTERNAL_ACTION_TYPES.filter((t) => preparing || t !== 'submit_application');
+  const [action, setAction] = useState<ExternalActionType>(
+    preparing ? 'submit_application' : 'send_followup',
+  );
+  const [destination, setDestination] = useState(
+    preparing ? detail.opportunity.applicationUrl : '',
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const preview = detail.approvalPreview[action];
@@ -701,7 +756,7 @@ function RequestApproval({
             setDestination(next === 'submit_application' ? detail.opportunity.applicationUrl : '');
           }}
         >
-          {EXTERNAL_ACTION_TYPES.map((a) => (
+          {actions.map((a) => (
             <option key={a} value={a}>
               {ACTION_COPY[a].label}
             </option>
@@ -759,6 +814,16 @@ const EVENT_COPY: Record<string, string> = {
   'approval.rejected': 'Rejected',
   'approval.cancelled': 'Approval cancelled',
   'approval.superseded': 'Approval replaced by a newer draft',
+  'approval.returned_to_person': 'Returned for a person to approve',
+  'email.sending': 'Sending from Gmail',
+  'email.sent': 'Sent from Gmail',
+  'email.failed': 'Not sent',
+  'email.skipped': 'Not sent (no longer valid as approved)',
+  'email.outcome_unknown': 'Sending could not be confirmed',
+  'email.waiting_for_connection': 'Waiting for Gmail',
+  'application.submitted': 'Application emailed',
+  'follow_up.scheduled': 'Follow-up scheduled',
+  'follow_up.cancelled': 'Follow-up cancelled',
 };
 
 function eventDetail(e: ApplicationDetail['events'][number]): string {
@@ -771,7 +836,10 @@ function eventDetail(e: ApplicationDetail['events'][number]): string {
     const to = d.to as keyof typeof STAGE_COPY;
     return STAGE_COPY[to]?.label ?? String(d.to);
   }
-  if (e.kind.startsWith('approval.') && typeof d.actionType === 'string') {
+  if (
+    (e.kind.startsWith('approval.') || e.kind.startsWith('email.')) &&
+    typeof d.actionType === 'string'
+  ) {
     return ACTION_COPY[d.actionType as ExternalActionType]?.label ?? d.actionType;
   }
   return '';
@@ -782,10 +850,13 @@ export function ApplicationWorkspace({
   workspaceId,
   detail,
   canChangeAutomation,
+  gmailStatus = 'not_configured',
 }: {
   workspaceId: string;
   detail: ApplicationDetail;
   canChangeAutomation: boolean;
+  /** The viewer's own Gmail connection (M10). */
+  gmailStatus?: IntegrationStatus;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<DocumentKind>('cv_tailoring');
@@ -896,14 +967,27 @@ export function ApplicationWorkspace({
           description="Every action that would represent you outside ZUILT needs an approval record: what, where, which exact drafts, who authorised it and when."
         />
         <div className="flex flex-col gap-4">
-          <Alert tone="info">{EXECUTION_NOTICE}</Alert>
-          {isPreparing(a.stage) && detail.campaign.status === 'active' ? (
+          <Alert tone="info">{executionNotice(detail.capabilities.emailSending)}</Alert>
+          {detail.capabilities.emailSending && gmailStatus !== 'connected' ? (
+            <Alert tone="warning">
+              {gmailStatus === 'reconnect_required'
+                ? 'Your Gmail connection stopped working. '
+                : 'Your Gmail is not connected, so emails you ask for will wait until you connect it. '}
+              <Link
+                href={'/app/settings/integrations' as Route}
+                className="font-semibold underline"
+              >
+                {gmailStatus === 'reconnect_required' ? 'Reconnect Gmail' : 'Connect Gmail'}
+              </Link>
+            </Alert>
+          ) : null}
+          {!isClosed(a.stage) && detail.campaign.status === 'active' ? (
             <RequestApproval workspaceId={workspaceId} detail={detail} onChanged={refresh} />
           ) : (
             <p className="text-sm text-muted">
-              {isPreparing(a.stage)
-                ? 'Resume the campaign to ask for approvals.'
-                : 'This application has gone out, so no new approvals are needed.'}
+              {isClosed(a.stage)
+                ? 'This application is closed, so no new approvals are needed.'
+                : 'Resume the campaign to ask for approvals.'}
             </p>
           )}
           {detail.approvals.length ? (
@@ -921,6 +1005,14 @@ export function ApplicationWorkspace({
             <p className="text-sm text-muted">No approvals yet.</p>
           )}
         </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Follow-ups"
+          description="Schedule your follow-up message for a date. It is an approval like any other: it waits for a person unless Autopilot covers it, and is sent from Gmail at that time."
+        />
+        <FollowUps workspaceId={workspaceId} detail={detail} onChanged={refresh} />
       </Card>
 
       <Card>
@@ -994,6 +1086,151 @@ export function ApplicationWorkspace({
           ))}
         </ol>
       </Card>
+    </div>
+  );
+}
+
+const FOLLOW_UP_COPY: Record<FollowUpView['status'], { label: string; tone: BadgeTone }> = {
+  awaiting_approval: { label: 'Waiting for approval', tone: 'warning' },
+  scheduled: { label: 'Scheduled', tone: 'brand' },
+  waiting_for_connection: { label: 'Waiting for Gmail', tone: 'warning' },
+  sending: { label: 'Sending', tone: 'brand' },
+  sent: { label: 'Sent', tone: 'success' },
+  not_sent: { label: 'Not sent', tone: 'danger' },
+  outcome_unknown: { label: 'Check your Sent folder', tone: 'warning' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+
+/** A local date-time value (for <input type="datetime-local">) a week from now at 09:00. */
+function defaultFollowUpTime(): string {
+  const d = new Date(Date.now() + 7 * 86_400_000);
+  d.setHours(9, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function FollowUps({
+  workspaceId,
+  detail,
+  onChanged,
+}: {
+  workspaceId: string;
+  detail: ApplicationDetail;
+  onChanged: () => void;
+}) {
+  const lastRecipient =
+    detail.approvals.find((ap) => ap.execution?.status === 'sent' && /@/.test(ap.destination))
+      ?.destination ?? '';
+  const [recipient, setRecipient] = useState(lastRecipient);
+  const [at, setAt] = useState(defaultFollowUpTime);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hasDraft = detail.documents.some((d) => d.kind === 'follow_up_message');
+  const canSchedule = !isClosed(detail.application.stage) && detail.campaign.status === 'active';
+  const autopilot = !detail.approvalPreview.send_followup.required;
+
+  async function schedule() {
+    setBusy(true);
+    setError(null);
+    const parsed = new Date(at);
+    if (Number.isNaN(parsed.getTime())) {
+      setBusy(false);
+      setError('Choose a date and time.');
+      return;
+    }
+    const res = await api(
+      `/api/workspaces/${workspaceId}/applications/${detail.application.id}/follow-ups`,
+      { body: { recipient: recipient.trim(), scheduledFor: parsed.toISOString() } },
+    );
+    setBusy(false);
+    if (!res.ok) setError(res.error.message);
+    else onChanged();
+  }
+
+  async function cancel(id: string) {
+    setBusy(true);
+    setError(null);
+    const res = await api(`/api/workspaces/${workspaceId}/follow-ups/${id}/cancel`, { body: {} });
+    setBusy(false);
+    if (!res.ok) setError(res.error.message);
+    else onChanged();
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {error ? <Alert>{error}</Alert> : null}
+      {canSchedule ? (
+        <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              id="follow-up-recipient"
+              label="Recipient email address"
+              type="email"
+              value={recipient}
+              maxLength={320}
+              onChange={(e) => setRecipient(e.target.value)}
+              hint="Type it yourself. ZUILT never guesses email addresses."
+            />
+            <Field
+              id="follow-up-time"
+              label="Send on"
+              type="datetime-local"
+              value={at}
+              onChange={(e) => setAt(e.target.value)}
+              hint="Your local time. Up to 180 days ahead."
+            />
+          </div>
+          <p className="text-xs text-muted">
+            Sends the latest follow-up message draft
+            {autopilot
+              ? '. Autopilot will approve it automatically and record it in the audit log.'
+              : ' once a person approves it.'}
+          </p>
+          {!hasDraft ? (
+            <p className="text-xs text-amber-800">Write the follow-up message draft first.</p>
+          ) : null}
+          <div>
+            <Button
+              disabled={busy || !hasDraft || !recipient.trim()}
+              onClick={() => void schedule()}
+            >
+              Schedule follow-up
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {detail.followUps.length ? (
+        <ul className="flex flex-col gap-2">
+          {detail.followUps.map((f) => (
+            <li
+              key={f.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3 text-sm"
+            >
+              <div className="min-w-0">
+                <p className="break-all font-medium">To {f.recipient}</p>
+                <p className="text-xs text-muted">
+                  {when(f.scheduledFor)} · scheduled by {f.createdBy?.name ?? 'a former member'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge tone={FOLLOW_UP_COPY[f.status].tone}>{FOLLOW_UP_COPY[f.status].label}</Badge>
+                {f.canCancel ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void cancel(f.id)}
+                  >
+                    Cancel
+                  </Button>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted">No follow-ups scheduled.</p>
+      )}
     </div>
   );
 }

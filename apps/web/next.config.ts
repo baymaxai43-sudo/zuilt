@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
     '@zuilt/workspaces',
     '@zuilt/identity',
     '@zuilt/opportunities',
+    '@zuilt/integrations',
   ],
   typedRoutes: true,
   async headers() {

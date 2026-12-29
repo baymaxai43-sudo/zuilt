@@ -103,11 +103,12 @@ Example (development, no database configured):
     "status": "degraded",
     "service": "zuilt-api",
     "version": "0.1.0",
-    "milestone": "M8",
+    "milestone": "M10",
     "environment": "development",
     "time": "2026-12-25T13:52:00.000Z",
     "uptimeSeconds": 6,
     "checks": { "app": { "status": "up" }, "database": { "status": "not_configured" } },
+    "integrations": { "gmail": { "configured": false } },
     "configuration": {
       "database": false,
       "supabase": false,
@@ -115,13 +116,17 @@ Example (development, no database configured):
       "ai": false,
       "portfolioFetch": false,
       "opportunitySearch": false,
-      "corsOrigins": false
+      "corsOrigins": false,
+      "gmail": false
     }
   },
   "requestId": "req_..."
 }
 ```
 
+`integrations.gmail.configured` (M10) is reported in **every** environment, production included: `true`
+only when `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` and `ENCRYPTION_KEY`
+are all set and valid. It is a boolean; no value, host or name of a variable is ever returned.
 `configuration` (booleans only, never values) is omitted when `APP_ENV=production`. `migration` is the
 latest version in `supabase_migrations.schema_migrations`, or `null` when unreadable.
 
@@ -767,6 +772,60 @@ Body `{ stage: applied | interviewing | offer | hired | not_selected | withdrawn
 `{ decision: approve | reject, note? }` → `{ approval }`; `403 forbidden` (member deciding someone
 else's), `409 approval_closed`, `409 campaign_not_active` (approve only). `cancel` takes `{}` and
 withdraws a pending or approved-not-executed approval.
+
+## Integrations and follow-ups (M10)
+
+Gmail only, **send-only** (scope `gmail.send`), one connection per member per workspace. No route
+returns a token, an authorisation code or a state. Setup: [gmail-setup.md](gmail-setup.md).
+
+### `GET /api/integrations/gmail/callback?state=…&code=…` (backend, no bearer)
+
+Google's redirect target (`GOOGLE_OAUTH_REDIRECT_URI` must be this URL on the backend). The
+single-use state (stored as sha256, 10 minute expiry, PKCE verifier encrypted) proves who started
+the connection. Always answers `303` to `APP_URL/app/settings/integrations` with only
+`?gmail=connected` or `?gmail=error&reason=not_configured | invalid_state | access_denied |
+scope_missing | exchange_failed | server_error`; `cache-control: no-store`,
+`referrer-policy: no-referrer`. Its URL is never logged.
+
+### `GET /api/workspaces/:workspaceId/integrations` — auth, member
+
+`200 { gmail: { provider: "gmail", configured, status: not_configured | not_connected | connected |
+reconnect_required | disconnected, scopes, connectedAt, lastUsedAt, disconnectedAt } }` — the
+caller's own connection only.
+
+### `POST /api/workspaces/:workspaceId/integrations/gmail/connect` — auth, member
+
+Body `{}` → `200 { authorizationUrl }` (Google consent: `gmail.send` only, offline access, PKCE S256,
+`prompt=consent`). `503 gmail_not_configured`; `429 integration_rate_limited` (10 starts an hour per
+member).
+
+### `POST /api/workspaces/:workspaceId/integrations/gmail/disconnect` — auth, member
+
+Body `{}` → `200 { gmail, revoke: revoked | failed | not_attempted }`. Revokes the refresh token at
+Google, then deletes the encrypted credential; audited (`integration.disconnected`). Repeating it is
+harmless.
+
+### `POST /api/workspaces/:workspaceId/applications/:applicationId/follow-ups` — auth, member
+
+Body `{ recipient (email), scheduledFor (ISO date-time with offset, now … 180 days), note? }` →
+`201 { followUp }`. Uses the latest follow-up draft; it becomes a `send_followup` approval (pending,
+or approved by Autopilot) and is sent at `scheduledFor` in the same Gmail thread as the first email.
+`422 invalid_follow_up`, `409 document_missing`.
+
+### `POST /api/workspaces/:workspaceId/follow-ups/:followUpId/cancel` — auth, member
+
+Body `{}` → `{ followUp }` (`status: cancelled`). `409 follow_up_sending` once sending started,
+`409 follow_up_closed` when already sent or cancelled, `404 follow_up_not_found`.
+
+### Execution of approved emails (worker; visible on `GET …/applications/:applicationId`)
+
+When an approval for `send_email`, `send_followup` or `submit_application` to an email address
+becomes approved (by a person or Autopilot), a queue job `approval.execute` sends it from the
+requester's Gmail **at most once**. The application detail now includes, per approval,
+`execution: { status: queued | waiting_for_connection | sending | sent | failed | outcome_unknown |
+skipped | cancelled, reason, scheduledFor, attempts, finishedAt, provider }`, the application's `followUps`, and
+`capabilities.emailSending`. `outcome_unknown` means the send may have reached Gmail; it is never
+retried automatically and the member is asked to check their Sent folder.
 
 ### `POST /api/session/active-workspace` (web)
 

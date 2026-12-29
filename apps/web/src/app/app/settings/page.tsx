@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Route } from 'next';
 import Link from 'next/link';
 import type { Membership, WorkspaceMember } from '@zuilt/workspaces';
 import {
@@ -113,6 +113,25 @@ export default async function WorkspaceSettingsPage() {
             <dd className="font-medium">{dateFormat.format(new Date(details.createdAt))}</dd>
           </div>
         </dl>
+      </Card>
+
+      <Card>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+              Integrations
+            </h2>
+            <p className="text-sm text-muted">
+              Connect your Gmail (send-only) so ZUILT can send the emails you approve.
+            </p>
+          </div>
+          <Link
+            href={'/app/settings/integrations' as Route}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-control border border-line-strong bg-white px-4 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-slate-50"
+          >
+            Manage integrations
+          </Link>
+        </div>
       </Card>
 
       <Card>

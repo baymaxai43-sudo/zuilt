@@ -6,6 +6,8 @@ import { Worker } from './worker';
 /** Test-only in-memory source used to exercise the loop contract. */
 class TestSource implements JobSource {
   readonly name = 'test';
+  heartbeat?: JobSource['heartbeat'];
+  recover?: JobSource['recover'];
   queue: ClaimedJob[] = [];
   completed: string[] = [];
   failed: string[] = [];
@@ -120,5 +122,81 @@ describe('Worker failure reporting', () => {
     expect(await worker.tick()).toBe(1);
     expect(await worker.stop()).toBe(true);
     expect(source.completed).toEqual([]);
+  });
+
+  it('M10: extends leases with heartbeats and aborts a job whose lease is lost', async () => {
+    let beats = 0;
+    const source = new TestSource();
+    source.heartbeat = async () => {
+      beats += 1;
+      return beats < 3;
+    };
+    source.queue = [{ ...job('hb'), leaseToken: 'lease-1' }];
+    let abortedWith: unknown = null;
+    const handlers: JobHandler[] = [
+      {
+        type: 'echo',
+        handle: (_job, ctx) =>
+          new Promise<void>((resolve, reject) => {
+            ctx.signal.addEventListener('abort', () => {
+              abortedWith = ctx.signal.reason;
+              reject(new Error('aborted'));
+            });
+            setTimeout(resolve, 2_000);
+          }),
+      },
+    ];
+    const worker = new Worker({
+      ...base,
+      source,
+      handlers,
+      concurrency: 1,
+      heartbeatIntervalMs: 10,
+    });
+    await worker.tick();
+    await new Promise((r) => setTimeout(r, 120));
+    expect(beats).toBeGreaterThanOrEqual(3);
+    expect((abortedWith as Error).message).toBe('lease_lost');
+    expect(source.failed).toEqual(['hb']);
+    await worker.stop();
+  });
+
+  it('M10: jobs without a lease get no heartbeats; recovery runs on start and never throws', async () => {
+    const source = new TestSource();
+    let beats = 0;
+    source.heartbeat = async () => {
+      beats += 1;
+      return true;
+    };
+    let recovered = 0;
+    source.recover = async () => {
+      recovered += 1;
+      return { requeued: 1, deadLettered: 0, sendsMarkedUnknown: 1 };
+    };
+    source.queue = [job('no-lease')];
+    const handlers: JobHandler[] = [
+      { type: 'echo', handle: () => new Promise((r) => setTimeout(r, 50)) },
+    ];
+    const worker = new Worker({
+      ...base,
+      source,
+      handlers,
+      concurrency: 1,
+      heartbeatIntervalMs: 5,
+    });
+    const running = worker.start();
+    await new Promise((r) => setTimeout(r, 100));
+    await worker.stop();
+    await running;
+    expect(recovered).toBe(1);
+    expect(beats).toBe(0);
+    expect(source.completed).toEqual(['no-lease']);
+
+    const failing = new TestSource();
+    failing.recover = async () => {
+      throw new Error('database down');
+    };
+    const w2 = new Worker({ ...base, source: failing, handlers, concurrency: 1 });
+    await expect(w2.recover()).resolves.toBeUndefined();
   });
 });

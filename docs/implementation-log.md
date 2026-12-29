@@ -18,8 +18,9 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | Landing page and UI refresh               | Done                        | PR #13 (`aa270bd`) |
 | Agent chat redesign                       | Done                        | PR #14 (`3f3a674`) |
 | M9 Application intelligence and approvals | Done (live checks deferred) | PR #15 (`1649be7`) |
-| Agent as a personal assistant (PA)        | **In review**               | draft PR           |
-| M10 Integrations and durable execution    | In progress (separate PR)   | —                  |
+| M10 Integrations and durable execution    | Done (live checks deferred) | squash merge       |
+| Agent as a personal assistant (PA)        | **In review**               | draft PR #16       |
+| M11 Credits, plans and payments           | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
@@ -34,31 +35,30 @@ client components through `lib/client/api.ts` (ESLint blocks value imports of th
 and any import of `@zuilt/db` / `@zuilt/ai` / `@zuilt/api` in `apps/web`). Route tests live next to
 the routes in `packages/api` (bearer-token `FakeAuth`, `TestBrowser`).
 
-**M9 is merged** (PR #15, `1649be7`). **The personal-assistant agent upgrade is in review**
-(branch `agent-pa`, draft PR): tool use over the member's records, memory, confirmable actions
-with Autopilot, streamed replies with Stop, an opening briefing — see the entry below. Its migration
-`20261230100000_agent_assistant.sql` is **not applied to any live database**; the owner applies it
-(after M1–M9) when merging. M10 (`m10-gmail-durable`) is being finished in a separate PR; its
-migration `20261231000000_integrations_durable_execution.sql` sorts after this one.
+**M9 merged** as PR #15 (`1649be7`). **M10 merged** (Gmail send-only + durable execution) — see
+the M10 entry below. Neither migration is applied to the live database yet:
+`20261230000000_application_intelligence.sql` and then
+`20261231000000_integrations_durable_execution.sql` are applied by the owner (`pnpm db:migrate`,
+after M1–M8) **before** the Gmail variables are set on Rumpty. Gmail setup, step by step:
+[gmail-setup.md](gmail-setup.md).
 
-**Next step — M10 Integrations and durable execution** (spec §12, §13, §18 M10):
+**The personal-assistant agent upgrade is in review** (branch `agent-pa`, draft PR #16): tool use
+over the member's records, memory, confirmable actions with Autopilot, streamed replies with Stop,
+an opening briefing — see its entry below. Its migration `20261230100000_agent_assistant.sql` is
+**not applied to any live database**; it sorts before M10's, so on a database that already has M10
+`pnpm db:migrate` applies it as a pending earlier version (the runner applies every missing file in
+name order). The owner applies it when merging.
 
-- **Execution of approved actions.** M9 leaves every approval at `execution_status = 'not_started'`.
-  M10 adds the integrations (Gmail/Outlook OAuth, permitted job-platform submissions), a queue job
-  type that picks up `approved` + `not_started` approvals, **re-checks** the approval inside the
-  execution transaction (still approved, documents still the latest versions, `payload_sha256`
-  unchanged, campaign active, Autopilot setter still owner/admin), executes once (idempotency key =
-  approval id) and writes `execution_status`, `execution_result`, `executed_at` and an audit entry.
-  `applied_via = 'zuilt'` is reserved for this.
-- Follow-up specialist, scheduled discovery from `discoveryFrequency`, cancellation of running work.
-- Specialist writes as the requesting member (M9 Application/Communication specialists use the member
-  functions, not lease-bound worker functions) — consider a lease check if that matters.
+**Next step — M11 Credits, plans and payments** (spec §18 M11). Open M10 follow-ups are listed in
+[deferred.md](deferred.md) (live Google tests, CV attachment, follow-up specialist runner,
+scheduled discovery, cancelling general jobs, requeueing dead letters, revoke on member leave).
 
 **Blocked on the owner (not on code):** `DATABASE_URL` for the live project `cjwzzcxmvfhkpirogrsb`
 (then `pnpm db:migrate` applies M1–M8, including the `cv-files` bucket and storage policies; until
 M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
 `GEMINI_API_KEY` (and `GEMINI_MODEL` set in the environment — the code default is retired),
-`FIRECRAWL_API_KEY`, `SERPER_API_KEY`, and the Vercel (web) / Rumpty (backend) services: Vercel
+`FIRECRAWL_API_KEY`, `SERPER_API_KEY`, the four Gmail variables (`GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `ENCRYPTION_KEY`, Rumpty only), and the Vercel (web) / Rumpty (backend) services: Vercel
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
@@ -147,6 +147,75 @@ stated preference, shown as a chip with Forget); the Stop registry is per proces
 close cancels everywhere; the explicit cancel route needs one instance or sticky routing); the old
 M6 `sendAgentMessage` engine is still in the package (unused by routes); `containsNumber` is now
 exported from `@zuilt/applications` grounding for reuse; no live AI run (no key used).
+
+## 2026-12-29 — M10: Integrations and durable execution (Gmail send-only)
+
+**Objective (spec §12, §13, §18 M10):** carry out approved external actions safely and durably.
+**Owner scope (2026-12-28):** Gmail only, send-only (`gmail.send`); no Google sign-in, no inbox
+reading; tokens encrypted at rest; an email is never sent twice.
+
+**Database — `20261231000000_integrations_durable_execution.sql`** (RLS on every table; API roles
+`SELECT` at most; writes through `private.*` SECURITY DEFINER functions; audited). **Not applied to
+any live database.** Tables: `integration_connections`, `integration_credentials` (encrypted refresh
+token, no API-role access), `integration_oauth_states` (state hash + encrypted PKCE verifier, 10 min,
+single use, no API-role access), `approval_executions` (one per approval = idempotency key),
+`follow_ups`, `background_job_dead_letters` (no API-role access). Queue: job type
+`approval.execute`, `heartbeat_at`, `heartbeat_background_job`, `recover_background_jobs`, dead-letter
+trigger. `approvals.execution_status` gains `in_progress`; a deferred trigger queues/cancels the
+execution as approvals change. Re-created M9 functions: `request_application_approval` (email
+destination for `submit_application`, emails/follow-ups after applying), `begin_application_ai_call`
+and `save_application_document` (outreach/follow-up drafts after applying). Member functions:
+`begin_integration_oauth` (10 starts/hour), `disconnect_integration`, `schedule_follow_up`,
+`cancel_follow_up`; backend-only: `consume_integration_oauth_state`, `save_integration_connection`,
+`integration_credential_for`, `begin_approval_execution`, `finish_approval_execution`.
+
+**Backend — new package `@zuilt/integrations`:** Google OAuth (PKCE S256, `gmail.send` only,
+refresh, revoke), Gmail sender with at-most-once outcome classification, MIME builder, composer
+(exactly the approved text), `TokenCipher` (AES-256-GCM bound to member/workspace/purpose),
+connections, the `approval.execute` job handler, `gmailRuntimeFromEnv`, TEST-ONLY `FakeGoogle`.
+`begin_approval_execution` re-checks everything under locks and commits `sending` before Gmail is
+called; only definite non-sends are retried; unknown outcomes are never re-sent; restart recovery
+on worker start; heartbeats extend long leases. `invalid_grant` on refresh (revoked, or the 7-day
+expiry of Testing-mode apps) marks the connection `reconnect_required` and the email waits until the
+member reconnects, then sends once. Worker registers the handler; `@zuilt/applications` shows
+executions, follow-ups and `capabilities.emailSending`.
+
+**Configuration:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`,
+`ENCRYPTION_KEY` (backend only, names in `.env.example` and `render.yaml`). `gmailConfiguration()`
+validates them together (key = 32 bytes base64; redirect https in production and ending with
+`/api/integrations/gmail/callback`); partial or malformed = "not configured", never a crash.
+`gmailStartupReport()` logs one line at start naming missing/malformed variables (never values) and
+warns if `APP_URL` is the backend or localhost. `/health` reports
+`integrations.gmail.configured` in every environment (boolean only). `CURRENT_MILESTONE = 'M10'`.
+`pnpm check:secrets` also catches Google client secrets, refresh and access tokens.
+
+**API (6 routes, `integration-routes.ts`):** `GET /api/integrations/gmail/callback` (no bearer;
+303 to `APP_URL/app/settings/integrations?gmail=…`), `GET /api/workspaces/:ws/integrations`,
+`POST …/integrations/gmail/connect`, `POST …/integrations/gmail/disconnect`,
+`POST …/applications/:id/follow-ups`, `POST …/follow-ups/:id/cancel`.
+
+**Web:** Settings → Integrations (`/app/settings/integrations`: status, connect / reconnect /
+disconnect, callback banners, honest "not configured"), a link from Settings, execution status and
+follow-ups on the application page.
+
+**Docs:** [gmail-setup.md](gmail-setup.md) (migrations first, Google Cloud Console steps, redirect
+URI `https://zuilt-40daed.rumptycloud.app/api/integrations/gmail/callback`, `ENCRYPTION_KEY`, Rumpty
+variables, `APP_URL` = web app URL, 7-day Testing tokens and verification), architecture §3/§7.8/§8/
+§11h/§13/§14/§15, API, README Deploy, deferred.
+
+**Tests:** 610 total locally (15 packages, all passing, Postgres 17 throwaway server; M9 was 554). New: `@zuilt/integrations` (unit: OAuth, PKCE, refresh/
+invalid_grant, send classification, MIME, composer, cipher; DB: grants/RLS, connect/callback,
+ask-first and Autopilot sends, re-check at send time, waiting for connection, retries + dead
+letters, unknown outcomes, restart recovery, lease loss, reconnect after `invalid_grant`,
+follow-ups, emailed applications, not configured); API routes (auth on every M10 route, callback
+redirects, isolation, origins, disconnect/revoke, follow-ups); **end-to-end from env vars only**
+(`gmail-env-e2e.integration.test.ts`: real env-driven services and router + FakeGoogle via the
+global fetch: `/health` configured → connect → consent → callback → approve → worker sends once →
+Google expires the token (`invalid_grant`) → email waits, reconnect, sent once); worker on the real
+queue (send once, crash mid-send recovered without re-sending, heartbeats); config (validation,
+startup report); health (gmail boolean in production, no values); web (integrations render). CI
+smoke: migration `20261231000000`, `integrations.gmail.configured:false`, callback redirect,
+M10 foreign-origin writes, `/app/settings/integrations` gated.
 
 ## 2026-12-28 — M9: Application intelligence and approvals
 
