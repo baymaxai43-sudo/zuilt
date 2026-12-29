@@ -105,6 +105,19 @@ export function nextStages(stage: ApplicationStage): readonly TrackingStage[] {
 export const isPreparing = (stage: ApplicationStage): boolean =>
   stage === 'draft' || stage === 'pending_approval' || stage === 'approved';
 
+/** Closed applications take no more drafts or actions. */
+export const isClosed = (stage: ApplicationStage): boolean =>
+  stage === 'hired' || stage === 'not_selected' || stage === 'withdrawn';
+
+/**
+ * Whether a draft of this kind can still be written (M10): application documents only before
+ * the application goes out; outreach and follow-up messages until it is closed, so a
+ * follow-up can be written after applying. Mirrors private.save_application_document.
+ */
+export const canDraft = (stage: ApplicationStage, kind: DocumentKind): boolean =>
+  isPreparing(stage) ||
+  ((kind === 'outreach_message' || kind === 'follow_up_message') && !isClosed(stage));
+
 export const APPROVAL_STATUSES = [
   'pending',
   'approved',
@@ -144,13 +157,15 @@ export const ACTION_COPY: Record<
 > = {
   submit_application: {
     label: 'Submit the application',
-    destinationLabel: 'Application link',
-    destinationHint: 'Defaults to the listing’s own application link.',
+    destinationLabel: 'Application link or email address',
+    destinationHint:
+      'Defaults to the listing’s own link, where you submit it yourself. Enter an email address instead to have ZUILT email the application from your Gmail once it is approved.',
   },
   send_email: {
     label: 'Send the outreach email',
     destinationLabel: 'Recipient email address',
-    destinationHint: 'Type the address yourself. ZUILT never guesses email addresses.',
+    destinationHint:
+      'Type the address yourself. ZUILT never guesses email addresses. Once approved it is sent from your Gmail.',
   },
   send_message: {
     label: 'Send the outreach message',
@@ -159,8 +174,9 @@ export const ACTION_COPY: Record<
   },
   send_followup: {
     label: 'Send the follow-up',
-    destinationLabel: 'Recipient email address or profile link',
-    destinationHint: 'Type it yourself.',
+    destinationLabel: 'Recipient email address',
+    destinationHint:
+      'Type it yourself. To send it on a later date, schedule it under Follow-ups instead.',
   },
 };
 
@@ -177,16 +193,27 @@ export const DECISION_REASON_COPY: Record<string, string> = {
     'The person who turned on automation is no longer an owner or admin, so a person must approve.',
   automation_limited: 'Allowed by the campaign’s automation limits.',
   automation_full: 'Allowed by the campaign’s full automation.',
+  automation_revoked:
+    'Autopilot was switched off (or no longer covers this) before it was sent, so a person must approve it.',
+  approver_not_member:
+    'The person who approved it left the workspace before it was sent, so it needs approving again.',
 };
 
 /**
- * In this version approving records the user's authorisation only. ZUILT does not send
- * emails or submit applications until integrations are connected.
+ * M10: approved emails (outreach, follow-ups, applications sent to an email address) are sent
+ * by ZUILT with the requester's Gmail when the deployment has Gmail configured. Applications
+ * at a link and other messages are still carried out by the user.
  */
-export const EXTERNAL_EXECUTION_AVAILABLE = false;
+export const EXTERNAL_EXECUTION_AVAILABLE = true;
 
-export const EXECUTION_NOTICE =
-  'Approving records your authorisation. ZUILT does not send or submit anything yet — sending from ZUILT is not available in this version, so apply or send it yourself and mark the application as applied.';
+export function executionNotice(emailSending: boolean): string {
+  return emailSending
+    ? 'Once approved, emails, follow-ups and applications sent to an email address go out from the Gmail account of the person who asked for them — once, exactly as approved, and never if the draft changes afterwards. Applications at a link are still submitted by you: apply there and mark the application as applied.'
+    : 'Approving records your authorisation. Sending from ZUILT is not configured on this deployment, so send or apply yourself and mark the application as applied.';
+}
+
+/** @deprecated use executionNotice(capabilities.emailSending). */
+export const EXECUTION_NOTICE = executionNotice(false);
 
 /** AI draft limits (private.begin_application_ai_call). */
 export const APPLICATION_AI_LIMITS = {

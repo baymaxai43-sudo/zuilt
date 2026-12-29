@@ -1,0 +1,31 @@
+{
+  "name": "@zuilt/integrations",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ZUILT integrations (M10): the send-only Gmail connection (Google OAuth with PKCE, encrypted tokens) and execution of approved emails on the durable queue.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./model": "./src/model.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zuilt/config": "workspace:*",
+    "@zuilt/db": "workspace:*",
+    "@zuilt/errors": "workspace:*",
+    "@zuilt/workspaces": "workspace:*",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@zuilt/applications": "workspace:*",
+    "@zuilt/campaigns": "workspace:*",
+    "@zuilt/opportunities": "workspace:*",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

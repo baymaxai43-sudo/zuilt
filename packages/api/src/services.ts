@@ -8,6 +8,7 @@ import {
   type PortfolioFetchDeps,
 } from '@zuilt/identity';
 import { getSql, type Sql } from '@zuilt/db';
+import { gmailRuntimeFromEnv, type GmailRuntime } from '@zuilt/integrations';
 import type { Logger } from '@zuilt/logger';
 import {
   createBearerAuthGateway,
@@ -32,6 +33,12 @@ export interface ApiServices {
   identity(): IdentityAdapters;
   /** Browser origins allowed to call the API (CORS_ALLOWED_ORIGINS). */
   allowedOrigins(): string[];
+  /**
+   * M10: the Gmail runtime (Google OAuth client, Gmail sender, token cipher), or null when
+   * GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_OAUTH_REDIRECT_URI / ENCRYPTION_KEY
+   * are missing or unusable ("not configured"). Optional so older test doubles still fit.
+   */
+  gmail?(): GmailRuntime | null;
 }
 
 export interface IdentityAdapters {
@@ -62,6 +69,8 @@ export function identityAdaptersFromEnv(env: ServerEnv): IdentityAdapters {
   };
 }
 
+let gmailRuntime: { value: GmailRuntime | null } | undefined;
+
 export const defaultServices: ApiServices = {
   logger: serverLogger,
   env: serverEnv,
@@ -70,4 +79,5 @@ export const defaultServices: ApiServices = {
     createBearerAuthGateway(supabaseTokenVerifier(supabaseAuthConfig(serverEnv())), request),
   identity: () => identityAdaptersFromEnv(serverEnv()),
   allowedOrigins: () => corsAllowedOrigins(serverEnv()),
+  gmail: () => (gmailRuntime ??= { value: gmailRuntimeFromEnv(serverEnv()) }).value,
 };

@@ -2,6 +2,7 @@ import {
   APP_VERSION,
   configurationStatus,
   getServerEnv,
+  gmailConfiguration,
   CURRENT_MILESTONE,
   isDatabaseConfigured,
   type ServerEnv,
@@ -24,6 +25,11 @@ export interface HealthReport {
     app: { status: 'up' };
     database: DatabaseCheck;
   };
+  /**
+   * Whether each external integration can run (booleans only, never values). Reported in
+   * every environment, production included, so the operator can confirm a configuration.
+   */
+  integrations: { gmail: { configured: boolean } };
   /** Which integrations are configured (booleans only). Omitted in production. */
   configuration?: ReturnType<typeof configurationStatus>;
 }
@@ -73,6 +79,7 @@ export async function buildHealthReport(
     time: (deps.now?.() ?? new Date()).toISOString(),
     uptimeSeconds: Math.round(deps.uptimeSeconds?.() ?? process.uptime()),
     checks: { app: { status: 'up' }, database },
+    integrations: { gmail: { configured: gmailConfiguration(env).status === 'configured' } },
   };
   if (env.APP_ENV !== 'production') report.configuration = configurationStatus(env);
 

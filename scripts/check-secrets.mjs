@@ -36,6 +36,9 @@ const RULES = [
     name: 'Hosted Postgres URL with credentials',
     re: /postgres(?:ql)?:\/\/[^:\s/]+:[^@\s/]+@[^/\s]*(?:supabase|pooler|amazonaws|neon\.tech|render\.com)/i,
   },
+  { name: 'Google OAuth client secret', re: /GOCSPX-[A-Za-z0-9_-]{20,}/ },
+  { name: 'Google OAuth refresh token', re: /\b1\/\/0[A-Za-z0-9_-]{30,}/ },
+  { name: 'Google OAuth access token', re: /\bya29\.[A-Za-z0-9_-]{30,}/ },
   { name: 'Supabase project URL', re: /https:\/\/[a-z0-9]{20}\.supabase\.co/ },
 ];
 

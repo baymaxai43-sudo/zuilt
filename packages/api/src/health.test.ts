@@ -45,7 +45,9 @@ describe('GET /health and /api/health (handler with injected deps)', () => {
       portfolioFetch: false,
       opportunitySearch: false,
       corsOrigins: false,
+      gmail: false,
     });
+    expect(body.data.integrations).toEqual({ gmail: { configured: false } });
   });
 
   it('returns 503 unhealthy when the database is unreachable, without leaking details', async () => {
@@ -82,6 +84,50 @@ describe('GET /health and /api/health (handler with injected deps)', () => {
     const body = await res.json();
     expect(body.data.environment).toBe('production');
     expect(body.data.configuration).toBeUndefined();
+    expect(body.data.integrations).toEqual({ gmail: { configured: false } });
+  });
+
+  it('reports gmail configured in production without leaking any of its values', async () => {
+    const secret = 'gocspx-not-a-real-secret-value';
+    const encryptionKey = Buffer.alloc(32, 5).toString('base64');
+    const res = await healthRoute({
+      env: () =>
+        loadServerEnv({
+          APP_ENV: 'production',
+          APP_URL: 'https://zuilt.example',
+          DATABASE_URL: 'postgres://u:p@h:5432/d',
+          NEXT_PUBLIC_SUPABASE_URL: 'https://project.example.test',
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key-placeholder-for-tests',
+          CORS_ALLOWED_ORIGINS: 'https://zuilt.example',
+          GOOGLE_CLIENT_ID: '1234567890-abc.apps.googleusercontent.com',
+          GOOGLE_CLIENT_SECRET: secret,
+          GOOGLE_OAUTH_REDIRECT_URI: 'https://api.zuilt.example/api/integrations/gmail/callback',
+          ENCRYPTION_KEY: encryptionKey,
+        }),
+      probe: () => ({ ping: async () => {}, latestMigration: async () => null }),
+    })(req());
+    const text = await res.text();
+    expect(JSON.parse(text).data.integrations).toEqual({ gmail: { configured: true } });
+    for (const value of [secret, encryptionKey, '1234567890-abc', 'api.zuilt.example']) {
+      expect(text).not.toContain(value);
+    }
+  });
+
+  it('reports gmail not configured when a variable is malformed (never a crash)', async () => {
+    const res = await healthRoute({
+      env: () =>
+        loadServerEnv({
+          GOOGLE_CLIENT_ID: '1234567890-abc.apps.googleusercontent.com',
+          GOOGLE_CLIENT_SECRET: 'gocspx-not-a-real-secret-value',
+          GOOGLE_OAUTH_REDIRECT_URI: 'https://api.zuilt.example/wrong/path',
+          ENCRYPTION_KEY: 'too-short',
+        }),
+      probe: () => null,
+    })(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.integrations).toEqual({ gmail: { configured: false } });
+    expect(body.data.configuration.gmail).toBe(false);
   });
 
   it('returns a CONFIG_ERROR envelope (500) for invalid env without exposing values', async () => {
@@ -118,7 +164,7 @@ describe('default API app (real wiring, process env)', () => {
     resetServerEnvCache();
     for (const key of Object.keys(process.env)) {
       if (
-        /^(APP_|DATABASE_|SUPABASE_|NEXT_PUBLIC_|GEMINI_|AI_|LOG_LEVEL|HEALTH_|WORKER_|CORS_)/.test(
+        /^(APP_|DATABASE_|SUPABASE_|NEXT_PUBLIC_|GEMINI_|AI_|LOG_LEVEL|HEALTH_|WORKER_|CORS_|GOOGLE_|ENCRYPTION_)/.test(
           key,
         )
       )
@@ -148,7 +194,8 @@ describe('default API app (real wiring, process env)', () => {
         status: 'degraded',
         service: 'zuilt-api',
         checks: { app: { status: 'up' }, database: { status: 'not_configured' } },
-        configuration: { database: false, supabase: false, corsOrigins: false },
+        configuration: { database: false, supabase: false, corsOrigins: false, gmail: false },
+        integrations: { gmail: { configured: false } },
       });
     }
   });

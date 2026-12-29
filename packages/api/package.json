@@ -21,6 +21,7 @@
     "@zuilt/db": "workspace:*",
     "@zuilt/errors": "workspace:*",
     "@zuilt/identity": "workspace:*",
+    "@zuilt/integrations": "workspace:*",
     "@zuilt/logger": "workspace:*",
     "@zuilt/opportunities": "workspace:*",
     "@zuilt/workspaces": "workspace:*",

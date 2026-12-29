@@ -123,6 +123,17 @@ export const serverEnvSchema = z
     SERPER_API_KEY: z.string().min(10, 'SERPER_API_KEY looks too short').optional(),
     SERPER_API_URL: httpUrl('SERPER_API_URL').default('https://google.serper.dev'),
 
+    // M10: Gmail (send-only, scope gmail.send) through Google OAuth, on the backend (Rumpty).
+    // All optional and validated by gmailConfiguration() instead of here: when any is missing
+    // or malformed the Gmail integration reports "not configured" and everything else keeps
+    // working. GOOGLE_OAUTH_REDIRECT_URI must be the backend's /api/integrations/gmail/callback.
+    // ENCRYPTION_KEY: 32 random bytes, base64 (openssl rand -base64 32); encrypts OAuth tokens
+    // at rest (AES-256-GCM). Changing it makes stored tokens unreadable (members reconnect).
+    GOOGLE_CLIENT_ID: z.string().optional(),
+    GOOGLE_CLIENT_SECRET: z.string().optional(),
+    GOOGLE_OAUTH_REDIRECT_URI: z.string().optional(),
+    ENCRYPTION_KEY: z.string().optional(),
+
     // Backend API (Rumpty). Browser origins allowed to call it; required in production.
     // Outside production it defaults to http://localhost:3000 (the web dev server).
     CORS_ALLOWED_ORIGINS: originList.optional(),
@@ -375,5 +386,167 @@ export function configurationStatus(env: ServerEnv) {
     portfolioFetch: Boolean(env.FIRECRAWL_API_KEY),
     opportunitySearch: Boolean(env.SERPER_API_KEY),
     corsOrigins: Boolean(env.CORS_ALLOWED_ORIGINS),
+    gmail: gmailConfiguration(env).status === 'configured',
   };
+}
+
+export const GMAIL_ENV_VARS = [
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'GOOGLE_OAUTH_REDIRECT_URI',
+  'ENCRYPTION_KEY',
+] as const;
+export type GmailEnvVar = (typeof GMAIL_ENV_VARS)[number];
+
+/** Path of the Gmail OAuth callback on the backend API (GOOGLE_OAUTH_REDIRECT_URI ends with it). */
+export const GMAIL_OAUTH_CALLBACK_PATH = '/api/integrations/gmail/callback';
+
+export type GmailConfiguration =
+  | {
+      status: 'configured';
+      clientId: string;
+      clientSecret: string;
+      redirectUri: string;
+      /** The decoded 32-byte key. Never log it. */
+      encryptionKey: Buffer;
+    }
+  | { status: 'not_configured'; missing: GmailEnvVar[] }
+  | { status: 'invalid'; invalid: { variable: GmailEnvVar; message: string }[] };
+
+/** Decode ENCRYPTION_KEY: standard or url-safe base64 of exactly 32 bytes; null otherwise. */
+export function decodeEncryptionKey(value: string | undefined): Buffer | null {
+  if (!value) return null;
+  const v = value.trim();
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(v)) return null;
+  const buf = Buffer.from(v.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  return buf.length === 32 ? buf : null;
+}
+
+/**
+ * Whether the Gmail integration can run, from the four M10 variables. Names only in the
+ * result — never values. Missing → not_configured; present but unusable → invalid (also shown
+ * as "not configured" to members, and logged for the operator).
+ */
+export function gmailConfiguration(env: ServerEnv): GmailConfiguration {
+  const missing = GMAIL_ENV_VARS.filter((k) => !env[k]);
+  if (missing.length > 0) return { status: 'not_configured', missing };
+  const invalid: { variable: GmailEnvVar; message: string }[] = [];
+  const key = decodeEncryptionKey(env.ENCRYPTION_KEY);
+  if (!key) {
+    invalid.push({ variable: 'ENCRYPTION_KEY', message: 'must be 32 bytes, base64-encoded' });
+  }
+  let redirect: URL | null = null;
+  try {
+    redirect = new URL(env.GOOGLE_OAUTH_REDIRECT_URI!);
+  } catch {
+    redirect = null;
+  }
+  if (
+    !redirect ||
+    !(
+      redirect.protocol === 'https:' ||
+      (redirect.protocol === 'http:' && env.APP_ENV !== 'production')
+    ) ||
+    redirect.search !== '' ||
+    redirect.hash !== ''
+  ) {
+    invalid.push({
+      variable: 'GOOGLE_OAUTH_REDIRECT_URI',
+      message: 'must be an https URL (http only outside production) with no query or fragment',
+    });
+  } else if (redirect.pathname !== GMAIL_OAUTH_CALLBACK_PATH) {
+    invalid.push({
+      variable: 'GOOGLE_OAUTH_REDIRECT_URI',
+      message: `must end with ${GMAIL_OAUTH_CALLBACK_PATH}`,
+    });
+  }
+  if (!/^[A-Za-z0-9._-]{8,200}$/.test(env.GOOGLE_CLIENT_ID!)) {
+    invalid.push({
+      variable: 'GOOGLE_CLIENT_ID',
+      message: 'does not look like an OAuth client id',
+    });
+  }
+  if (env.GOOGLE_CLIENT_SECRET!.length < 8 || /\s/.test(env.GOOGLE_CLIENT_SECRET!)) {
+    invalid.push({
+      variable: 'GOOGLE_CLIENT_SECRET',
+      message: 'does not look like an OAuth client secret',
+    });
+  }
+  if (invalid.length > 0) return { status: 'invalid', invalid };
+  return {
+    status: 'configured',
+    clientId: env.GOOGLE_CLIENT_ID!,
+    clientSecret: env.GOOGLE_CLIENT_SECRET!,
+    redirectUri: redirect!.toString(),
+    encryptionKey: key!,
+  };
+}
+
+/** One startup log line about Gmail: names and booleans only, never values. */
+export interface GmailStartupReport {
+  level: 'info' | 'warn';
+  message: string;
+  configured: boolean;
+  /** Variables that are not set (only when some, but not all, are set). */
+  missing?: GmailEnvVar[];
+  /** `VARIABLE: problem` for each unusable variable. */
+  problems?: string[];
+}
+
+/**
+ * What the backend logs about Gmail when it starts. Never throws: a partial or malformed
+ * configuration is reported as "not configured" with the variables to fix, and the rest of
+ * the service keeps running.
+ */
+export function gmailStartupReport(env: ServerEnv): GmailStartupReport {
+  const config = gmailConfiguration(env);
+  if (config.status === 'not_configured') {
+    if (config.missing.length === GMAIL_ENV_VARS.length) {
+      return {
+        level: 'info',
+        message: 'gmail sending not configured (no Google OAuth variables set)',
+        configured: false,
+      };
+    }
+    return {
+      level: 'warn',
+      message: `gmail sending not configured: partial configuration, missing ${config.missing.join(', ')}`,
+      configured: false,
+      missing: config.missing,
+    };
+  }
+  if (config.status === 'invalid') {
+    const problems = config.invalid.map((i) => `${i.variable} ${i.message}`);
+    return {
+      level: 'warn',
+      message: `gmail sending not configured: ${problems.join('; ')}`,
+      configured: false,
+      problems,
+    };
+  }
+  // Configured. The callback sends the member back to APP_URL (the web app on Vercel):
+  // flag the two mistakes that would strand them on the backend or on localhost.
+  const problems: string[] = [];
+  const appUrl = new URL(env.APP_URL);
+  if (appUrl.host === new URL(config.redirectUri).host) {
+    problems.push(
+      'APP_URL points at the backend; it must be the web app URL (members return there after connecting Gmail)',
+    );
+  } else if (
+    /^(localhost|127\.0\.0\.1|\[::1\])$/.test(appUrl.hostname) &&
+    !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(config.redirectUri).hostname)
+  ) {
+    problems.push(
+      'APP_URL is localhost while GOOGLE_OAUTH_REDIRECT_URI is public; set APP_URL to the web app URL',
+    );
+  }
+  if (problems.length > 0) {
+    return {
+      level: 'warn',
+      message: `gmail sending configured, but ${problems.join('; ')}`,
+      configured: true,
+      problems,
+    };
+  }
+  return { level: 'info', message: 'gmail sending configured', configured: true };
 }

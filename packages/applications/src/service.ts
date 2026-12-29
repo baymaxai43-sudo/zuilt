@@ -23,7 +23,7 @@ import {
 } from './generation';
 import { buildGroundingSources, userFullName, type GroundingReport } from './grounding';
 import {
-  isPreparing,
+  canDraft,
   type ApplicationStage,
   type ApprovalStatus,
   type AuthorizationKind,
@@ -37,6 +37,7 @@ import type {
   GenerateDocumentInput,
   RequestApprovalInput,
   SaveDocumentInput,
+  ScheduleFollowUpInput,
   SetApplicationStageInput,
 } from './schemas';
 
@@ -105,14 +106,62 @@ export interface ApprovalView {
   decidedBy: PersonRef | null;
   decidedAt: string | null;
   decisionNote: string | null;
-  executionStatus: 'not_started' | 'succeeded' | 'failed' | 'skipped';
+  executionStatus: 'not_started' | 'in_progress' | 'succeeded' | 'failed' | 'skipped';
   executedAt: string | null;
+  /** M10: ZUILT carrying the action out (emails sent with the requester's Gmail). */
+  execution: ApprovalExecutionView | null;
   /** Whether the viewer may approve, reject or cancel it now. */
   canDecide: boolean;
   /** Present in workspace lists. */
   opportunityTitle?: string;
   company?: string | null;
   campaignName?: string;
+}
+
+export type ApprovalExecutionStatus =
+  | 'queued'
+  | 'waiting_for_connection'
+  | 'sending'
+  | 'sent'
+  | 'failed'
+  | 'outcome_unknown'
+  | 'skipped'
+  | 'cancelled';
+
+export interface ApprovalExecutionView {
+  id: string;
+  status: ApprovalExecutionStatus;
+  /** Stable slug explaining the status (never a provider message). */
+  reason: string | null;
+  scheduledFor: string;
+  attempts: number;
+  finishedAt: string | null;
+  provider: 'gmail';
+}
+
+export type FollowUpStatus =
+  | 'awaiting_approval'
+  | 'scheduled'
+  | 'waiting_for_connection'
+  | 'sending'
+  | 'sent'
+  | 'not_sent'
+  | 'outcome_unknown'
+  | 'cancelled';
+
+export interface FollowUpView {
+  id: string;
+  applicationId: string;
+  recipient: string;
+  scheduledFor: string;
+  note: string | null;
+  status: FollowUpStatus;
+  approvalId: string | null;
+  createdBy: PersonRef | null;
+  createdAt: string;
+  cancelledAt: string | null;
+  /** Whether the viewer may cancel it now. */
+  canCancel: boolean;
 }
 
 export interface ApplicationSummary {
@@ -167,10 +216,12 @@ export interface ApplicationDetail {
   /** Every version, newest first (no content). */
   versions: DocumentSummary[];
   approvals: ApprovalView[];
+  followUps: FollowUpView[];
   events: ApplicationEventView[];
   /** What asking for each action would do right now (the database decides for real). */
   approvalPreview: Record<ExternalActionType, { required: boolean; reason: ApprovalReason }>;
-  capabilities: { aiConfigured: boolean; externalExecution: false };
+  /** emailSending: this deployment can send approved emails with a member's Gmail (M10). */
+  capabilities: { aiConfigured: boolean; externalExecution: boolean; emailSending: boolean };
 }
 
 interface ApplicationRow {
@@ -235,6 +286,12 @@ interface ApprovalRow {
   decision_note: string | null;
   execution_status: ApprovalView['executionStatus'];
   executed_at: Date | null;
+  x_id: string | null;
+  x_status: ApprovalExecutionStatus | null;
+  x_reason: string | null;
+  x_scheduled_for: Date | null;
+  x_attempts: number | null;
+  x_finished_at: Date | null;
   opportunity_title?: string;
   company?: string | null;
   campaign_name?: string;
@@ -282,6 +339,17 @@ function toApproval(r: ApprovalRow, viewer: { userId: string; role: string }): A
     decisionNote: r.decision_note,
     executionStatus: r.execution_status,
     executedAt: iso(r.executed_at),
+    execution: r.x_id
+      ? {
+          id: r.x_id,
+          status: r.x_status!,
+          reason: r.x_reason,
+          scheduledFor: iso(r.x_scheduled_for)!,
+          attempts: r.x_attempts ?? 0,
+          finishedAt: iso(r.x_finished_at),
+          provider: 'gmail',
+        }
+      : null,
     canDecide: open && (viewer.role !== 'member' || r.requested_by === viewer.userId),
     ...(r.opportunity_title !== undefined
       ? {
@@ -339,12 +407,87 @@ const APPLICATION_SELECT = (tx: Tx) => tx`
 const APPROVAL_SELECT = (tx: Tx) => tx`
   select p.*,
     coalesce(rp.display_name, ru.email::text) as requested_by_name,
-    coalesce(dp.display_name, du.email::text) as decided_by_name
+    coalesce(dp.display_name, du.email::text) as decided_by_name,
+    x.id as x_id, x.status as x_status, x.last_error as x_reason,
+    x.scheduled_for as x_scheduled_for, x.attempts as x_attempts, x.finished_at as x_finished_at
   from public.approvals p
+  left join public.approval_executions x on x.approval_id = p.id
   left join public.users ru on ru.id = p.requested_by
   left join public.user_profiles rp on rp.user_id = p.requested_by
   left join public.users du on du.id = p.decided_by
   left join public.user_profiles dp on dp.user_id = p.decided_by`;
+
+interface FollowUpRow {
+  id: string;
+  application_id: string;
+  recipient: string;
+  scheduled_for: Date;
+  note: string | null;
+  approval_id: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: Date;
+  cancelled_at: Date | null;
+  a_status: ApprovalStatus | null;
+  a_execution_status: ApprovalView['executionStatus'] | null;
+  a_requested_by: string | null;
+  x_status: ApprovalExecutionStatus | null;
+}
+
+const FOLLOW_UP_SELECT = (tx: Tx) => tx`
+  select f.id, f.application_id, f.recipient, f.scheduled_for, f.note, f.approval_id,
+    f.created_by, f.created_at, f.cancelled_at,
+    coalesce(cp.display_name, cu.email::text) as created_by_name,
+    p.status as a_status, p.execution_status as a_execution_status,
+    p.requested_by as a_requested_by, x.status as x_status
+  from public.follow_ups f
+  left join public.approvals p on p.id = f.approval_id
+  left join public.approval_executions x on x.approval_id = f.approval_id
+  left join public.users cu on cu.id = f.created_by
+  left join public.user_profiles cp on cp.user_id = f.created_by`;
+
+/** A follow-up's status, from its approval and execution (never stored twice). */
+export function followUpStatus(r: {
+  cancelled_at: Date | string | null;
+  a_status: ApprovalStatus | null;
+  a_execution_status: ApprovalView['executionStatus'] | null;
+  x_status: ApprovalExecutionStatus | null;
+}): FollowUpStatus {
+  if (r.x_status === 'sent') return 'sent';
+  if (r.x_status === 'sending') return 'sending';
+  if (r.x_status === 'outcome_unknown') return 'outcome_unknown';
+  if (
+    r.cancelled_at ||
+    r.a_status === 'cancelled' ||
+    r.a_status === 'rejected' ||
+    r.a_status === 'superseded'
+  )
+    return 'cancelled';
+  if (r.x_status === 'failed' || r.x_status === 'skipped') return 'not_sent';
+  if (r.a_status === 'pending' || r.a_status === null) return 'awaiting_approval';
+  if (r.x_status === 'waiting_for_connection') return 'waiting_for_connection';
+  if (r.a_execution_status === 'failed' || r.a_execution_status === 'skipped') return 'not_sent';
+  return 'scheduled';
+}
+
+function toFollowUp(r: FollowUpRow, viewer: { userId: string; role: string }): FollowUpView {
+  const status = followUpStatus(r);
+  const open = ['awaiting_approval', 'scheduled', 'waiting_for_connection'].includes(status);
+  return {
+    id: r.id,
+    applicationId: r.application_id,
+    recipient: r.recipient,
+    scheduledFor: iso(r.scheduled_for)!,
+    note: r.note,
+    status,
+    approvalId: r.approval_id,
+    createdBy: r.created_by ? { id: r.created_by, name: r.created_by_name } : null,
+    createdAt: iso(r.created_at)!,
+    cancelledAt: iso(r.cancelled_at),
+    canCancel:
+      open && (viewer.role !== 'member' || (r.a_requested_by ?? r.created_by) === viewer.userId),
+  };
+}
 
 async function documentsFor(tx: Tx, ids: string[], latestOnly = true): Promise<DocumentRow[]> {
   if (ids.length === 0) return [];
@@ -428,7 +571,7 @@ export async function getApplication(
   actor: UserActor,
   workspaceId: string,
   applicationId: string,
-  opts: { aiConfigured?: boolean } = {},
+  opts: { aiConfigured?: boolean; emailSending?: boolean } = {},
 ): Promise<ApplicationDetail> {
   const membership = await requireMembership(sql, actor, workspaceId);
   const base = await call(sql, actor, async (tx) => {
@@ -458,11 +601,14 @@ export async function getApplication(
       left join public.users u on u.id = e.actor_user_id
       left join public.user_profiles up on up.user_id = e.actor_user_id
       where e.application_id = ${row.id} order by e.seq desc limit 100`;
+    const followUps = await tx<FollowUpRow[]>`
+      ${FOLLOW_UP_SELECT(tx)} where f.application_id = ${row.id}
+      order by f.scheduled_for desc limit 50`;
     const [today] = await tx<{ n: number }[]>`
       select count(*)::int as n from public.approvals p
       where p.campaign_id = ${row.campaign_id} and p.status = 'approved'
         and p.decided_at > now() - interval '24 hours'`;
-    return { row, docs, opp: opp!, sources, approvals, events, today: today!.n };
+    return { row, docs, opp: opp!, sources, approvals, followUps, events, today: today!.n };
   });
   const campaign = (await getCampaignContext(sql, actor, workspaceId, base.row.campaign_id))
     .campaign;
@@ -499,6 +645,9 @@ export async function getApplication(
     approvals: base.approvals.map((r) =>
       toApproval(r, { userId: actor.userId, role: membership.role }),
     ),
+    followUps: base.followUps.map((r) =>
+      toFollowUp(r, { userId: actor.userId, role: membership.role }),
+    ),
     events: base.events.map((e) => ({
       id: e.id,
       kind: e.kind,
@@ -507,7 +656,11 @@ export async function getApplication(
       createdAt: iso(e.created_at)!,
     })),
     approvalPreview: preview,
-    capabilities: { aiConfigured: opts.aiConfigured ?? false, externalExecution: false },
+    capabilities: {
+      aiConfigured: opts.aiConfigured ?? false,
+      externalExecution: opts.emailSending ?? false,
+      emailSending: opts.emailSending ?? false,
+    },
   };
 }
 
@@ -601,7 +754,7 @@ export async function generateApplicationDocument(
 ): Promise<DocumentView> {
   await requireMembership(sql, actor, workspaceId);
   const scope = await generationScope(sql, actor, workspaceId, applicationId);
-  if (!isPreparing(scope.row.stage)) throw applicationError('application_closed');
+  if (!canDraft(scope.row.stage, input.kind)) throw applicationError('application_closed');
   if (!ai.isConfigured()) throw applicationError('ai_not_configured');
   const sources = buildGroundingSources(scope.bundle, { cvVersionId: scope.row.cv_version_id });
   if (sources.filter((s) => s.type !== 'context').length === 0) {
@@ -794,5 +947,49 @@ export async function updateApplicationNotes(
   await call(sql, actor, async (tx) => {
     await loadApplicationRow(tx, workspaceId, applicationId);
     await tx`select private.update_application_notes(${applicationId}, ${notes || null})`;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Follow-ups (M10)
+// ---------------------------------------------------------------------------
+
+/**
+ * Schedule a follow-up email (the latest follow-up draft) for a date. It is an approval
+ * (send_followup): it waits for a person unless the campaign's Autopilot covers it, and is
+ * sent with the requester's Gmail at the scheduled time — never earlier.
+ */
+export async function scheduleFollowUp(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  applicationId: string,
+  input: ScheduleFollowUpInput,
+): Promise<FollowUpView> {
+  const membership = await requireMembership(sql, actor, workspaceId);
+  return call(sql, actor, async (tx) => {
+    await loadApplicationRow(tx, workspaceId, applicationId);
+    const [r] = await tx<{ id: string }[]>`
+      select private.schedule_follow_up(${applicationId}, ${input.recipient},
+        ${input.scheduledFor}::timestamptz, ${input.note ?? null}) as id`;
+    const [row] = await tx<FollowUpRow[]>`${FOLLOW_UP_SELECT(tx)} where f.id = ${r!.id}`;
+    return toFollowUp(row!, { userId: actor.userId, role: membership.role });
+  });
+}
+
+export async function cancelFollowUp(
+  sql: Sql,
+  actor: UserActor,
+  workspaceId: string,
+  followUpId: string,
+): Promise<FollowUpView> {
+  const membership = await requireMembership(sql, actor, workspaceId);
+  return call(sql, actor, async (tx) => {
+    const [found] = await tx<{ id: string }[]>`
+      select id from public.follow_ups where id = ${followUpId} and workspace_id = ${workspaceId}`;
+    if (!found) throw applicationError('follow_up_not_found');
+    await tx`select private.cancel_follow_up(${followUpId})`;
+    const [row] = await tx<FollowUpRow[]>`${FOLLOW_UP_SELECT(tx)} where f.id = ${followUpId}`;
+    return toFollowUp(row!, { userId: actor.userId, role: membership.role });
   });
 }

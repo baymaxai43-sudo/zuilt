@@ -46,7 +46,7 @@ export default async function ApplicationsPage({ searchParams }: Props) {
         <Card>
           <CardHeader
             title={`Waiting for approval (${approvals.length})`}
-            description="Nothing is sent from ZUILT in this version; approving records your authorisation."
+            description="Approved emails are sent from the Gmail of the person who asked, once and exactly as approved. Nothing goes out without an approval."
           />
           <PendingApprovals workspaceId={active.workspaceId} approvals={approvals} />
         </Card>
