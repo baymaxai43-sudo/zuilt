@@ -18,7 +18,7 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | Landing page and UI refresh               | Done                        | PR #13 (`aa270bd`) |
 | Agent chat redesign                       | Done                        | PR #14 (`3f3a674`) |
 | M9 Application intelligence and approvals | Done (live checks deferred) | PR #15 (`1649be7`) |
-| M10 Integrations and durable execution    | Done (live checks deferred) | squash merge       |
+| M10 Integrations and durable execution    | Done (live checks deferred) | PR #17 (`81f03fb`) |
 | Agent as a personal assistant (PA)        | **In review**               | draft PR #16       |
 | M11 Credits, plans and payments           | **Next**                    | —                  |
 
@@ -134,7 +134,7 @@ Settings → **Assistant memory** (add, forget, clear all). Files: `components/a
 `agent-assistant.tsx`, `assistant-memory.tsx`, `app/app/agent/page.tsx`,
 `app/app/settings/page.tsx`, `lib/client/api.ts` (`SseParser`, `createStreamClient`, `streamApi`).
 
-**Tests:** 621 total (M9: 554). New: `packages/agent/src/assistant/assistant.test.ts` (unit),
+**Tests:** 677 total with M10 merged in (621 before the merge; M9: 554). New: `packages/agent/src/assistant/assistant.test.ts` (unit),
 `assistant.integration.test.ts` (DB: memory, actions, Autopilot, scope isolation, RLS/grants,
 summaries, Stop), `packages/ai/src/stream.test.ts`, `packages/api/src/server-stream.test.ts`,
 `packages/api/src/routes/assistant-routes.integration.test.ts`,
@@ -142,8 +142,10 @@ summaries, Stop), `packages/ai/src/stream.test.ts`, `packages/api/src/server-str
 `apps/web/src/lib/client/stream.test.ts` (`SseParser`, `createStreamClient`); updated
 `agent.test.ts` (new detail shape, briefing, cards, memory, grounding note, running),
 `agent-routes.integration.test.ts`, `router.test.ts`. Ran on throwaway Postgres 17 (local) and
-Postgres 16 (CI); migrations applied on a fresh DB and re-run. CI smoke: migration
-`20261230100000`, briefing/memories `CONFIG_ERROR`, cross-site writes to the new routes `403`.
+Postgres 16 (CI); migrations applied on a fresh DB and re-run, and also with M10 applied first
+and this migration after it (out-of-order apply works: no shared objects). CI smoke: health
+reports M10's `20261231000000` (the latest), briefing/memories `CONFIG_ERROR`, cross-site writes
+to the new routes `403`.
 
 **Known limitations:** `remember` saves a memory without a confirm card (it is the member's own
 stated preference, shown as a chip with Forget); the Stop registry is per process (connection
