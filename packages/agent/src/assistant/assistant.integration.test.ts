@@ -7,7 +7,7 @@
  * `remember` grounding; the confirm flow (propose → confirm once → execute → audit;
  * cancel; expiry; other members); Autopilot vs Ask first (decided in SQL, setter demoted,
  * ineligible tools still ask); the conversation's context boundary; reply grounding;
- * grounded drafts and follow-ups through M9 approvals; streaming events, the
+ * grounded drafts and follow-ups through M10 follow-ups (M9 approvals); streaming events, the
  * non-streaming fallback and server-side cancel; action and per-turn rate limits; thread
  * summaries; the briefing.
  */
@@ -32,7 +32,7 @@ import {
   createWorkspace,
 } from '@zuilt/workspaces';
 import { appendMessage, createConversation, getConversationDetail } from '../service';
-import { cancelAction, confirmAction, getAction } from './actions';
+import { cancelAction, confirmAction, getAction, type ActionView } from './actions';
 import { buildBriefing } from './briefing';
 import { runAssistantTurn, type AssistantEvent, ASSISTANT_LIMITS } from './engine';
 import { getConversationExtras } from './extras';
@@ -539,7 +539,7 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
     expect(detail.messages.at(-1)!.payload.removedClaims).toHaveLength(1);
   });
 
-  it('drafts and follow-ups: grounded drafts on confirm; follow-ups go through M9 approvals with a destination the member typed', async () => {
+  it('drafts and follow-ups: grounded drafts on confirm; follow-ups are scheduled (M10) to a destination the member typed, and can be cancelled', async () => {
     const campaign = await newCampaign(owner);
     const opp = await insertOpportunity(campaign.id);
     const c = await createConversation(sql, owner, ws, { campaignId: campaign.id });
@@ -570,8 +570,8 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
       select kind, grounding_status from public.application_documents where application_id = ${app.id}`;
     expect(doc).toMatchObject({ kind: 'cover_letter', grounding_status: 'grounded' });
 
-    // A follow-up (M9 allows it while the application is being prepared; M10 extends it to
-    // after applying): a guessed address is refused…
+    // A follow-up (M10 follow-ups: scheduled, backed by a send_followup approval): a guessed
+    // address is refused…
     const guessing = ai((r) =>
       lastIsTool(r)
         ? { text: 'What address should I send it to?' }
@@ -585,18 +585,44 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
     expect(toolResults(guessing.requests.at(-1)!)[0]).toMatchObject({
       error: 'destination_not_from_user',
     });
-    // …the member's own address is accepted, and confirming creates a pending M9 approval.
+    // (fresh per-minute rate-limit window: this test takes more turns than a minute allows)
+    await sql`update public.ai_usage_events set created_at = now() - interval '2 days'`;
+    // …request_send_approval does not take follow-ups (they are scheduled instead)…
+    const viaApproval = ai((r) =>
+      lastIsTool(r)
+        ? { text: 'I will schedule it instead.' }
+        : {
+            toolCalls: [
+              call('request_send_approval', {
+                applicationId: app.id,
+                actionType: 'send_followup',
+                destination: 'talent@acme.com',
+              }),
+            ],
+          },
+    );
+    await turn(owner, viaApproval, c.id, 'Ask approval to follow up with talent@acme.com');
+    expect(toolResults(viaApproval.requests.at(-1)!)[0]).toMatchObject({
+      error: 'use_propose_follow_up',
+    });
+    // …the member's own address is accepted, and confirming writes the message and schedules
+    // an M10 follow-up waiting for approval.
+    const when = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
     const following = ai((r) =>
       lastIsTool(r)
         ? { text: 'Confirm and I’ll prepare it.' }
         : {
             toolCalls: [
-              call('propose_follow_up', { applicationId: app.id, destination: 'talent@acme.com' }),
+              call('propose_follow_up', {
+                applicationId: app.id,
+                destination: 'talent@acme.com',
+                scheduledFor: when,
+              }),
             ],
           },
     );
     const ev3: AssistantEvent[] = [];
-    await turn(owner, following, c.id, 'Send it to talent@acme.com', { events: ev3 });
+    await turn(owner, following, c.id, 'Send it to talent@acme.com in 3 days', { events: ev3 });
     const followId = (ev3.find((e) => e.type === 'action') as { action: { id: string } }).action.id;
     const followed = await confirmAction({ sql, actor: owner, ai: following }, ws, followId);
     expect(followed, JSON.stringify(followed)).toMatchObject({ status: 'succeeded' });
@@ -608,6 +634,34 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
       status: 'pending',
       executionStatus: 'not_started',
     });
+    const [scheduled] = await sql<{ id: string; recipient: string; scheduled_for: Date }[]>`
+      select id, recipient, scheduled_for from public.follow_ups where application_id = ${app.id}`;
+    expect(scheduled).toMatchObject({ recipient: 'talent@acme.com' });
+    expect(scheduled!.scheduled_for.toISOString()).toBe(when);
+
+    // Cancelling it is an action too (always asks), through M10's cancelFollowUp.
+    const cancelling = ai((r) =>
+      lastIsTool(r)
+        ? { text: 'Confirm to cancel it.' }
+        : {
+            toolCalls: [
+              call('cancel_follow_up', { applicationId: app.id, followUpId: scheduled!.id }),
+            ],
+          },
+    );
+    const ev4: AssistantEvent[] = [];
+    await turn(owner, cancelling, c.id, 'Cancel that follow-up', { events: ev4 });
+    const cancelAction = (ev4.find((e) => e.type === 'action') as { action: ActionView }).action;
+    expect(cancelAction.status).toBe('proposed');
+    const cancelled = await confirmAction(
+      { sql, actor: owner, ai: cancelling },
+      ws,
+      cancelAction.id,
+    );
+    expect(cancelled, JSON.stringify(cancelled)).toMatchObject({ status: 'succeeded' });
+    const [after] = await sql<{ cancelled_at: Date | null }[]>`
+      select cancelled_at from public.follow_ups where id = ${scheduled!.id}`;
+    expect(after!.cancelled_at).not.toBeNull();
   });
 
   it('streaming: events arrive in order; without streaming the provider falls back to one delta', async () => {

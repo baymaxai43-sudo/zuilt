@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AiProvider, AiResponseSchema, AiToolDeclaration } from '@zuilt/ai';
 import {
+  cancelFollowUp,
   createApplication,
   generateApplicationDocument,
   generateDocumentInput,
@@ -8,6 +9,8 @@ import {
   listApplications,
   listApprovals,
   requestApproval,
+  scheduleFollowUp,
+  scheduleFollowUpInput,
   setApplicationStage,
   updateApplicationNotes,
   ACTION_COPY,
@@ -440,7 +443,7 @@ const getApplicationTool: ReadTool<{ applicationId: string }> = {
   name: 'get_application',
   label: 'Reading the application',
   description:
-    'One application in full: the opening, stage, notes, the latest drafts (text), approvals and recent events.',
+    'One application in full: the opening, stage, notes, the latest drafts (text), approvals, scheduled follow-ups and recent events.',
   parameters: {
     type: 'OBJECT',
     properties: { applicationId: S('Application id') },
@@ -487,6 +490,13 @@ const getApplicationTool: ReadTool<{ applicationId: string }> = {
         destination: p.destination,
         authorization: p.authorizationKind,
         execution: p.executionStatus,
+      })),
+      followUps: d.followUps.slice(0, 10).map((f) => ({
+        id: f.id,
+        recipient: f.recipient,
+        scheduledFor: f.scheduledFor,
+        status: f.status,
+        canCancel: f.canCancel,
       })),
       recentEvents: d.events.slice(0, 6).map((e) => ({ kind: e.kind, at: e.createdAt })),
     };
@@ -811,7 +821,7 @@ type ApprovalArgs = {
 
 function approvalMessage(p: { status: string; authorizationKind: string | null }) {
   return p.status === 'approved'
-    ? 'Authorised by the campaign’s Autopilot and recorded. Nothing is sent yet: sending runs once it is connected.'
+    ? 'Authorised by the campaign’s Autopilot and recorded. ZUILT sends it from the member’s connected Gmail (it waits until Gmail is connected).'
     : 'Approval requested — approve or reject it on the application. Nothing is sent until it is approved.';
 }
 
@@ -820,7 +830,7 @@ const requestSendApprovalTool: ActionTool<ApprovalArgs> = {
   name: 'request_send_approval',
   label: 'Ask for approval to send',
   description:
-    'Ask for approval to take an external action for an application: submit_application, send_email, send_message or send_followup. The drafts it covers must exist. Never sends anything itself.',
+    'Ask for approval to take an external action for an application: submit_application, send_email or send_message (follow-ups: use propose_follow_up). The drafts it covers must exist. Never sends anything itself.',
   parameters: {
     type: 'OBJECT',
     properties: {
@@ -839,6 +849,12 @@ const requestSendApprovalTool: ActionTool<ApprovalArgs> = {
     destination: line(2048).nullish(),
   }),
   async plan(args, ctx) {
+    if (args.actionType === 'send_followup') {
+      throw new ToolRefusal(
+        'use_propose_follow_up',
+        'Follow-ups are scheduled with propose_follow_up, which writes the message and schedules it.',
+      );
+    }
     const d = await scopedApplication(ctx, args.applicationId);
     if (args.actionType !== 'submit_application') {
       if (!args.destination) {
@@ -872,49 +888,69 @@ const requestSendApprovalTool: ActionTool<ApprovalArgs> = {
 type FollowUpArgs = {
   applicationId: string;
   destination: string;
-  channel?: 'email' | 'linkedin' | 'other';
+  scheduledFor?: string | null;
   recipientName?: string | null;
   instructions?: string | null;
+  note?: string | null;
 };
+
+const followUpWhen = (iso: string | null | undefined) => iso ?? new Date().toISOString();
 
 const proposeFollowUpTool: ActionTool<FollowUpArgs> = {
   kind: 'action',
   name: 'propose_follow_up',
-  label: 'Prepare a follow-up',
+  label: 'Schedule a follow-up',
   description:
-    'Prepare a follow-up for an application: write a grounded follow-up message, then request approval to send it to the destination the member gave. Nothing is sent until approved.',
+    'Schedule a follow-up email for an application (M10): write a grounded follow-up message, then schedule it for a date to the email address the member gave. It is an approval request: it is sent from the member’s Gmail only once approved (or authorised by the campaign’s Autopilot) and on or after the date.',
   parameters: {
     type: 'OBJECT',
     properties: {
       applicationId: S('Application id'),
-      destination: S('Recipient email address or profile link, exactly as the member typed it'),
-      channel: ENUM(MESSAGE_CHANNELS, 'email, linkedin or other'),
+      destination: S('Recipient email address, exactly as the member typed it'),
+      scheduledFor: S(
+        'When to send, ISO 8601 with offset (e.g. 2027-01-05T09:00:00+01:00); omit to send as soon as approved',
+      ),
       recipientName: S('Recipient name if the member gave it'),
-      instructions: S('Optional guidance (tone, what to mention)'),
+      instructions: S('Optional guidance for the message (tone, what to mention)'),
+      note: S('Optional private note shown with the follow-up'),
     },
     required: ['applicationId', 'destination'],
   },
   scopes: ['workspace', 'campaign'],
   input: z.object({
     applicationId: uuid,
-    destination: line(2048),
-    channel: z.enum(MESSAGE_CHANNELS).optional(),
+    destination: line(320),
+    scheduledFor: z.iso.datetime({ offset: true }).nullish(),
     recipientName: line(120).nullish(),
     instructions: z.string().trim().min(1).max(1000).nullish(),
+    note: z.string().trim().min(1).max(1000).nullish(),
   }),
   async plan(args, ctx) {
     const d = await scopedApplication(ctx, args.applicationId);
     requireUserDestination(ctx, args.destination);
+    // Same rules as the Follow-ups form (email address, date window), checked before proposing.
+    const checked = scheduleFollowUpInput.safeParse({
+      recipient: args.destination,
+      scheduledFor: followUpWhen(args.scheduledFor),
+      note: args.note ?? null,
+    });
+    if (!checked.success) {
+      throw new ToolRefusal(
+        'invalid_follow_up',
+        'A follow-up needs the recipient’s email address and a valid date; ask the member.',
+      );
+    }
     return {
-      summary: `Prepare a follow-up for ${appName(d)} and request approval to send it`,
+      summary: `Schedule a follow-up for ${appName(d)} and request approval to send it`,
       campaignId: d.application.campaignId,
       applicationId: d.application.id,
     };
   },
   describe: (args) => [
     `to: ${args.destination}`,
+    args.scheduledFor ? `when: ${args.scheduledFor}` : 'when: as soon as it is approved',
     ...(args.instructions ? [`guidance: ${clip(args.instructions, 200)}`] : []),
-    'writes the message, then records an approval request; nothing is sent now',
+    'writes the message and schedules it; nothing is sent until it is approved',
   ],
   async execute(args, ctx) {
     const doc = await generateApplicationDocument(
@@ -925,18 +961,70 @@ const proposeFollowUpTool: ActionTool<FollowUpArgs> = {
       args.applicationId,
       {
         kind: 'follow_up_message',
-        channel: args.channel ?? 'email',
+        channel: 'email',
         recipientName: args.recipientName ?? null,
         instructions: args.instructions ?? null,
       },
     );
-    const p = await requestApproval(ctx.sql, ctx.actor, ctx.workspaceId, args.applicationId, {
-      actionType: 'send_followup',
-      destination: args.destination,
+    const input = scheduleFollowUpInput.parse({
+      recipient: args.destination,
+      scheduledFor: followUpWhen(args.scheduledFor),
+      note: args.note ?? null,
     });
+    const f = await scheduleFollowUp(
+      ctx.sql,
+      ctx.actor,
+      ctx.workspaceId,
+      args.applicationId,
+      input,
+    );
+    const status =
+      f.status === 'awaiting_approval'
+        ? 'Approval requested — approve or reject it on the application. Nothing is sent until it is approved.'
+        : 'Authorised by the campaign’s Autopilot and recorded. It is sent from the member’s connected Gmail on or after that time (it waits until Gmail is connected).';
     return {
-      message: `Wrote follow-up v${doc.version}. ${approvalMessage(p)}`,
-      result: { documentId: doc.id, approvalId: p.id, status: p.status },
+      message: `Wrote follow-up v${doc.version} and scheduled it for ${f.scheduledFor}. ${status}`,
+      result: { documentId: doc.id, followUpId: f.id, approvalId: f.approvalId, status: f.status },
+      link: `/app/applications/${args.applicationId}`,
+    };
+  },
+};
+
+const cancelFollowUpTool: ActionTool<{ applicationId: string; followUpId: string }> = {
+  kind: 'action',
+  name: 'cancel_follow_up',
+  label: 'Cancel a follow-up',
+  description:
+    'Cancel a scheduled follow-up that has not been sent yet (ids from get_application → followUps).',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      applicationId: S('Application id'),
+      followUpId: S('Follow-up id'),
+    },
+    required: ['applicationId', 'followUpId'],
+  },
+  scopes: ['workspace', 'campaign'],
+  input: z.object({ applicationId: uuid, followUpId: uuid }),
+  async plan(args, ctx) {
+    const d = await scopedApplication(ctx, args.applicationId);
+    const f = d.followUps.find((x) => x.id === args.followUpId);
+    if (!f) throw new ToolRefusal('follow_up_not_found', 'No such follow-up on this application.');
+    if (!f.canCancel) {
+      throw new ToolRefusal('follow_up_closed', 'This follow-up can no longer be cancelled.');
+    }
+    return {
+      summary: `Cancel the follow-up to ${f.recipient} for ${appName(d)}`,
+      campaignId: d.application.campaignId,
+      applicationId: d.application.id,
+    };
+  },
+  describe: () => ['the follow-up and its approval are cancelled; nothing is sent'],
+  async execute(args, ctx) {
+    const f = await cancelFollowUp(ctx.sql, ctx.actor, ctx.workspaceId, args.followUpId);
+    return {
+      message: `Follow-up cancelled (status: ${f.status}).`,
+      result: { followUpId: f.id, status: f.status },
       link: `/app/applications/${args.applicationId}`,
     };
   },
@@ -1057,6 +1145,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   draftDocumentTool,
   requestSendApprovalTool,
   proposeFollowUpTool,
+  cancelFollowUpTool,
   updateApplicationTool,
   forgetMemoryTool,
 ] as AssistantTool[];

@@ -863,8 +863,10 @@ Code: `packages/agent/src/assistant/` (`engine.ts`, `tools.ts`, `actions.ts`, `m
   directly: they become `agent_actions` proposals (confirm cards). The database authorises
   immediately when the campaign is on Autopilot and the tool is eligible; campaign create/edit and
   memory deletion always ask. Sending anything outside ZUILT goes through M9
-  `request_application_approval` (its own rules); M10 executes. Destinations must be typed by the
-  member in the conversation. `remember` saves the member's own stated preference immediately
+  `request_application_approval` (its own rules); M10 executes. Follow-ups are scheduled with M10's
+  `scheduleFollowUp` (and cancelled with `cancelFollowUp`), so they appear with the application's
+  follow-ups and wait for approval like any send. Destinations must be typed by the member in the
+  conversation. `remember` saves the member's own stated preference immediately
   (shown as a chip with Forget; no confirm card).
 - **Streaming and Stop.** `GeminiProvider.stream()` (SSE) behind `AiProvider.stream?`;
   `createStreamRoute` answers SSE after all up-front checks; `server.ts` pipes the stream with

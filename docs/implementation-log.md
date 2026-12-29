@@ -105,7 +105,10 @@ queue M7 specialists, record usage), `tools.ts` (read tools `get_briefing`, `get
 `list_cvs`, `list_campaigns`, `get_campaign`, `list_opportunities`, `list_applications`,
 `get_application`, `list_approvals`, `list_memories`; action tools `create_campaign`,
 `update_campaign`, `start_application`, `draft_document`, `request_send_approval`,
-`propose_follow_up`, `update_application`, `forget_memory`; `remember`), `actions.ts` (propose /
+`propose_follow_up` (writes the follow-up message, then schedules it with M10's
+`scheduleFollowUp`: a `follow_ups` row backed by a `send_followup` approval), `cancel_follow_up`
+(M10 `cancelFollowUp`; always asks), `update_application`, `forget_memory`; `remember`;
+`request_send_approval` refuses `send_followup` and points to `propose_follow_up`), `actions.ts` (propose /
 confirm / cancel / execute with the DB authorising), `memory.ts`, `briefing.ts` (pending approvals,
 follow-ups due, approved-not-sent, drafts to finish, campaigns, next-step chips), `prompt.ts`,
 `turns.ts` (per-process Stop registry), `extras.ts`. Destinations for sends/follow-ups must be typed by
