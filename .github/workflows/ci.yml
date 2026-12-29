@@ -119,8 +119,8 @@ jobs:
           echo "$body"
           echo "$body" | grep -q '"status":"ok"' || { cat api.log; exit 1; }
           echo "$body" | grep -q '"service":"zuilt-api"' || { cat api.log; exit 1; }
-          # Health reports the latest migration (M9).
-          echo "$body" | grep -q '"migration":"20261230000000"' || { cat api.log; exit 1; }
+          # Health reports the latest migration (agent assistant).
+          echo "$body" | grep -q '"migration":"20261230100000"' || { cat api.log; exit 1; }
           curl -fsS http://localhost:4000/api/health | grep -q '"status":"ok"' || { cat api.log; exit 1; }
           # CORS: the web origin's preflight is allowed, any other origin is refused.
           test "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS -H 'origin: http://localhost:3000' -H 'access-control-request-method: POST' -H 'access-control-request-headers: authorization,content-type' http://localhost:4000/api/workspaces)" = 204 || { cat api.log; exit 1; }
@@ -130,7 +130,9 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer x' http://localhost:4000/api/me)" = 500 || { cat api.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities)" = 500 || { cat api.log; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/approvals)" = 500 || { cat api.log; exit 1; }
-          # Writes from foreign origins are refused before anything else (M3-M9 routes).
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/briefing)" = 500 || { cat api.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/api/workspaces/00000000-0000-0000-0000-000000000000/agent/memories)" = 500 || { cat api.log; exit 1; }
+          # Writes from foreign origins are refused before anything else (M3-M9 and assistant routes).
           for path in \
             /api/workspaces/active \
             /api/workspaces/00000000-0000-0000-0000-000000000000/cvs/uploads \
@@ -139,7 +141,12 @@ jobs:
             /api/workspaces/00000000-0000-0000-0000-000000000000/campaigns/00000000-0000-0000-0000-000000000000/opportunities/discover \
             /api/workspaces/00000000-0000-0000-0000-000000000000/applications/00000000-0000-0000-0000-000000000000/documents/generate \
             /api/workspaces/00000000-0000-0000-0000-000000000000/applications/00000000-0000-0000-0000-000000000000/approvals \
-            /api/workspaces/00000000-0000-0000-0000-000000000000/approvals/00000000-0000-0000-0000-000000000000/decision; do
+            /api/workspaces/00000000-0000-0000-0000-000000000000/approvals/00000000-0000-0000-0000-000000000000/decision \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/messages/stream \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/conversations/00000000-0000-0000-0000-000000000000/cancel \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/memories \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/actions/00000000-0000-0000-0000-000000000000/confirm \
+            /api/workspaces/00000000-0000-0000-0000-000000000000/agent/actions/00000000-0000-0000-0000-000000000000/cancel; do
             test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: https://evil.example' -d '{}' "http://localhost:4000$path")" = 403 || { echo "$path"; cat api.log; exit 1; }
           done
           # Unknown paths and wrong methods use the error envelope.

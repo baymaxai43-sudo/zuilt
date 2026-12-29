@@ -11,8 +11,9 @@
  *
  * Status: `GeminiProvider.generate()` performs real `generateContent` calls with
  * structured JSON output (`responseSchema`, M4) and function/tool calling (`tools`,
- * M6). It has not been exercised against the live API yet because no GEMINI_API_KEY
- * was provided (docs/deferred.md); its request/response handling is unit-tested with
+ * M6); `stream()` uses `streamGenerateContent?alt=sse` for the assistant's streamed
+ * replies (text deltas + tool calls), and both honour an AbortSignal (Stop button). It
+ * has not been exercised against the live API yet because no GEMINI_API_KEY was provided (docs/deferred.md); its request/response handling is unit-tested with
  * an injected `fetch`.
  */
 import type { AiProviderName, ServerEnv } from '@zuilt/config';
@@ -90,6 +91,35 @@ export interface AiProvider {
   /** True when the provider has the configuration it needs (e.g. an API key). */
   isConfigured(): boolean;
   generate(request: GenerateRequest): Promise<GenerateResult>;
+  /**
+   * Optional streaming variant of `generate` (no structured output): calls `onText` with
+   * each piece of answer text as it arrives and resolves with the same aggregated result
+   * `generate` would return (full text, tool calls, usage). Abort with `request.signal`.
+   */
+  stream?(request: GenerateRequest, onText: (delta: string) => void): Promise<GenerateResult>;
+}
+
+/**
+ * Stream when the provider can, otherwise fall back to one `generate` call and hand the
+ * whole text over at once. Callers never need to know which happened.
+ */
+export async function generateStreaming(
+  provider: AiProvider,
+  request: GenerateRequest,
+  onText: (delta: string) => void,
+): Promise<GenerateResult> {
+  if (request.responseSchema) {
+    throw new AppError('BAD_REQUEST', 'Structured output cannot be streamed.');
+  }
+  if (provider.stream) return provider.stream(request, onText);
+  const result = await provider.generate(request);
+  if (result.text) onText(result.text);
+  return result;
+}
+
+/** True when an error means the caller cancelled the AI call (Stop button, disconnect). */
+export function isAiCancelled(error: unknown): boolean {
+  return error instanceof AiProviderError && error.reason === 'ai_cancelled';
 }
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -185,6 +215,124 @@ export class AiProviderError extends AppError {
   }
 }
 
+function cancelled(cause?: unknown) {
+  return new AiProviderError('ai_cancelled', 'The AI call was cancelled.', cause);
+}
+
+function abortError(error: unknown, request: GenerateRequest, timeout: AbortSignal) {
+  if (request.signal?.aborted) return cancelled(error);
+  const timedOut = timeout.aborted;
+  return new AiProviderError(
+    timedOut ? 'ai_timeout' : 'ai_unreachable',
+    timedOut ? 'The AI provider timed out.' : 'The AI provider could not be reached.',
+    error,
+  );
+}
+
+/** Yields the `data:` payload of each server-sent event in a byte stream. */
+export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let index: number;
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const event = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        const data = event
+          .split('\n')
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).replace(/^ /, ''))
+          .join('\n');
+        if (data && data !== '[DONE]') yield data;
+      }
+    }
+    const rest = (buffer + decoder.decode()).trim();
+    if (rest.startsWith('data:')) {
+      const data = rest.slice(5).trim();
+      if (data && data !== '[DONE]') yield data;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** Collects one generateContent answer, whether it arrives whole or as stream chunks. */
+class ResponseAccumulator {
+  #text = '';
+  #toolCalls: AiToolCall[] = [];
+  #finish: string | undefined;
+  #usage: GenerateResult['usage'];
+
+  constructor(
+    private readonly request: GenerateRequest,
+    private readonly onText?: (delta: string) => void,
+  ) {}
+
+  add(payload: GeminiResponse) {
+    if (payload.promptFeedback?.blockReason) {
+      throw new AiProviderError('ai_blocked', 'The AI provider refused the request.');
+    }
+    const candidate = payload.candidates?.[0];
+    if (candidate?.finishReason) this.#finish = candidate.finishReason;
+    const finish = this.#finish;
+    if (finish && finish !== 'STOP' && finish !== 'MAX_TOKENS') {
+      throw new AiProviderError('ai_blocked', `The AI provider stopped (${finish}).`);
+    }
+    for (const p of candidate?.content?.parts ?? []) {
+      if (p.text && !p.thought) {
+        this.#text += p.text;
+        this.onText?.(p.text);
+      }
+      if (p.functionCall && this.request.tools?.length) {
+        const name = p.functionCall.name;
+        if (typeof name !== 'string' || !TOOL_NAME.test(name)) {
+          throw new AiProviderError(
+            'ai_bad_tool_call',
+            'The AI provider sent an invalid tool call.',
+          );
+        }
+        const args = p.functionCall.args;
+        this.#toolCalls.push({
+          name,
+          args: typeof args === 'object' && args !== null && !Array.isArray(args) ? args : {},
+          ...(p.thoughtSignature ? { signature: p.thoughtSignature } : {}),
+        });
+      }
+    }
+    if (payload.usageMetadata) {
+      this.#usage = {
+        inputTokens: payload.usageMetadata.promptTokenCount ?? 0,
+        outputTokens: payload.usageMetadata.candidatesTokenCount ?? 0,
+      };
+    }
+  }
+
+  finish(provider: AiProviderName, model: string): GenerateResult {
+    if (this.#finish === 'MAX_TOKENS' && this.request.responseSchema) {
+      throw new AiProviderError('ai_truncated', 'The AI answer was cut off.');
+    }
+    if (this.#text.length === 0 && this.#toolCalls.length === 0) {
+      throw new AiProviderError('ai_empty', 'The AI provider sent no text.');
+    }
+    const result: GenerateResult = { text: this.#text, provider, model };
+    if (this.#toolCalls.length > 0) result.toolCalls = this.#toolCalls;
+    if (this.#usage) result.usage = this.#usage;
+    if (this.request.responseSchema) {
+      try {
+        result.data = JSON.parse(this.#text);
+      } catch (error) {
+        throw new AiProviderError('ai_bad_json', 'The AI answer was not valid JSON.', error);
+      }
+    }
+    return result;
+  }
+}
+
 export class GeminiProvider implements AiProvider {
   readonly name = 'gemini' as const;
   readonly model: string;
@@ -205,7 +353,7 @@ export class GeminiProvider implements AiProvider {
     return Boolean(this.#apiKey);
   }
 
-  async generate(request: GenerateRequest): Promise<GenerateResult> {
+  #prepare(request: GenerateRequest): Record<string, unknown> {
     if (!this.isConfigured()) {
       throw new ConfigError('GEMINI_API_KEY is not set; the AI provider is not configured.');
     }
@@ -244,13 +392,21 @@ export class GeminiProvider implements AiProvider {
       ];
       body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
     }
+    return body;
+  }
 
+  async #post(
+    method: 'generateContent' | 'streamGenerateContent',
+    body: Record<string, unknown>,
+    request: GenerateRequest,
+  ): Promise<Response> {
     const timeout = AbortSignal.timeout(this.#timeoutMs);
     const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+    const query = method === 'streamGenerateContent' ? '?alt=sse' : '';
     let response: Response;
     try {
       response = await this.#fetch(
-        `${this.#baseUrl}/models/${encodeURIComponent(this.model)}:generateContent`,
+        `${this.#baseUrl}/models/${encodeURIComponent(this.model)}:${method}${query}`,
         {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-goog-api-key': this.#apiKey! },
@@ -259,12 +415,7 @@ export class GeminiProvider implements AiProvider {
         },
       );
     } catch (error) {
-      const timedOut = timeout.aborted;
-      throw new AiProviderError(
-        timedOut ? 'ai_timeout' : 'ai_unreachable',
-        timedOut ? 'The AI provider timed out.' : 'The AI provider could not be reached.',
-        error,
-      );
+      throw abortError(error, request, timeout);
     }
 
     if (!response.ok) {
@@ -278,68 +429,57 @@ export class GeminiProvider implements AiProvider {
             : 'ai_http_error';
       throw new AiProviderError(reason, `The AI provider answered HTTP ${response.status}.`);
     }
+    return response;
+  }
 
+  async generate(request: GenerateRequest): Promise<GenerateResult> {
+    const body = this.#prepare(request);
+    const response = await this.#post('generateContent', body, request);
     let payload: GeminiResponse;
     try {
       payload = (await response.json()) as GeminiResponse;
     } catch (error) {
+      if (request.signal?.aborted) throw cancelled(error);
       throw new AiProviderError('ai_bad_response', 'The AI provider sent invalid JSON.', error);
     }
-    if (payload.promptFeedback?.blockReason) {
-      throw new AiProviderError('ai_blocked', 'The AI provider refused the request.');
-    }
-    const candidate = payload.candidates?.[0];
-    const finish = candidate?.finishReason;
-    if (finish && finish !== 'STOP' && finish !== 'MAX_TOKENS') {
-      throw new AiProviderError('ai_blocked', `The AI provider stopped (${finish}).`);
-    }
-    if (finish === 'MAX_TOKENS' && request.responseSchema) {
-      throw new AiProviderError('ai_truncated', 'The AI answer was cut off.');
-    }
-    const parts = candidate?.content?.parts ?? [];
-    const text = parts
-      .filter((p) => !p.thought)
-      .map((p) => p.text ?? '')
-      .join('');
-    const toolCalls: AiToolCall[] = [];
-    if (request.tools?.length) {
-      for (const p of parts) {
-        if (!p.functionCall) continue;
-        const name = p.functionCall.name;
-        if (typeof name !== 'string' || !TOOL_NAME.test(name)) {
-          throw new AiProviderError(
-            'ai_bad_tool_call',
-            'The AI provider sent an invalid tool call.',
-          );
-        }
-        const args = p.functionCall.args;
-        toolCalls.push({
-          name,
-          args: typeof args === 'object' && args !== null && !Array.isArray(args) ? args : {},
-          ...(p.thoughtSignature ? { signature: p.thoughtSignature } : {}),
-        });
-      }
-    }
-    if (text.length === 0 && toolCalls.length === 0) {
-      throw new AiProviderError('ai_empty', 'The AI provider sent no text.');
-    }
+    const acc = new ResponseAccumulator(request);
+    acc.add(payload);
+    return acc.finish(this.name, this.model);
+  }
 
-    const result: GenerateResult = { text, provider: this.name, model: this.model };
-    if (toolCalls.length > 0) result.toolCalls = toolCalls;
-    if (payload.usageMetadata) {
-      result.usage = {
-        inputTokens: payload.usageMetadata.promptTokenCount ?? 0,
-        outputTokens: payload.usageMetadata.candidatesTokenCount ?? 0,
-      };
-    }
+  /**
+   * Streaming `generateContent` (server-sent events). Text parts are handed to `onText`
+   * as they arrive; function calls, usage and the finish reason are collected and
+   * returned exactly like `generate`. Structured output is not streamed.
+   */
+  async stream(request: GenerateRequest, onText: (delta: string) => void): Promise<GenerateResult> {
     if (request.responseSchema) {
-      try {
-        result.data = JSON.parse(text);
-      } catch (error) {
-        throw new AiProviderError('ai_bad_json', 'The AI answer was not valid JSON.', error);
-      }
+      throw new AppError('BAD_REQUEST', 'Structured output cannot be streamed.');
     }
-    return result;
+    const body = this.#prepare(request);
+    const response = await this.#post('streamGenerateContent', body, request);
+    if (!response.body) throw new AiProviderError('ai_bad_response', 'The AI stream was empty.');
+    const acc = new ResponseAccumulator(request, onText);
+    try {
+      for await (const data of readSse(response.body)) {
+        // Stop as soon as the caller cancels, even if bytes are still arriving.
+        if (request.signal?.aborted) throw cancelled();
+        let payload: GeminiResponse;
+        try {
+          payload = JSON.parse(data) as GeminiResponse;
+        } catch (error) {
+          throw new AiProviderError('ai_bad_response', 'The AI provider sent invalid JSON.', error);
+        }
+        acc.add(payload);
+      }
+    } catch (error) {
+      // Close the upstream connection; nothing more will be read.
+      void response.body.cancel().catch(() => undefined);
+      if (error instanceof AiProviderError) throw error;
+      if (request.signal?.aborted) throw cancelled(error);
+      throw new AiProviderError('ai_unreachable', 'The AI stream was interrupted.', error);
+    }
+    return acc.finish(this.name, this.model);
   }
 
   /** Never serialise the key. */

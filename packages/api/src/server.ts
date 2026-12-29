@@ -33,7 +33,7 @@ async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
 }
 
-export async function toWebRequest(req: IncomingMessage): Promise<Request> {
+export async function toWebRequest(req: IncomingMessage, signal?: AbortSignal): Promise<Request> {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -47,7 +47,43 @@ export async function toWebRequest(req: IncomingMessage): Promise<Request> {
     method: req.method ?? 'GET',
     headers,
     body: body ? new Uint8Array(body) : undefined,
+    // Aborted when the client goes away, so long work (a streamed reply) can stop.
+    ...(signal ? { signal } : {}),
   });
+}
+
+const isEventStream = (response: Response) =>
+  (response.headers.get('content-type') ?? '').startsWith('text/event-stream');
+
+/** Write a streamed body chunk by chunk; stop reading when the client disconnects. */
+async function pipeStream(res: ServerResponse, body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  let closed = false;
+  const onClose = () => {
+    closed = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  res.on('close', onClose);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done || closed) break;
+      if (!res.write(value)) {
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            res.off('drain', finish);
+            res.off('close', finish);
+            resolve();
+          };
+          res.on('drain', finish);
+          res.on('close', finish);
+        });
+      }
+    }
+  } finally {
+    res.off('close', onClose);
+    if (!closed) res.end();
+  }
 }
 
 export async function writeWebResponse(
@@ -64,15 +100,26 @@ export async function writeWebResponse(
     res.end();
     return;
   }
+  if (isEventStream(response)) {
+    // Server-sent events: send headers now and every event as it is produced.
+    res.flushHeaders();
+    res.socket?.setNoDelay(true);
+    await pipeStream(res, response.body);
+    return;
+  }
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
 export function createNodeListener(handler: RouteHandler, logger: Logger) {
   return (req: IncomingMessage, res: ServerResponse) => {
+    const disconnected = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) disconnected.abort();
+    });
     void (async () => {
       let response: Response;
       try {
-        response = await handler(await toWebRequest(req));
+        response = await handler(await toWebRequest(req, disconnected.signal));
       } catch (error) {
         const requestId = `req_${crypto.randomUUID()}`;
         if (!(error instanceof PayloadTooLargeError)) {

@@ -1,6 +1,6 @@
 import { AppError, type ErrorCode } from '@zuilt/errors';
-import { fromCampaignDbError } from '@zuilt/campaigns';
-import { AGENT_RATE_LIMITS } from './model';
+import { fromApplicationDbError } from '@zuilt/applications';
+import { AGENT_ACTION_LIMITS, AGENT_RATE_LIMITS } from './model';
 
 /**
  * Error reasons for M6 (SQL functions in 20261227000000_central_agent.sql use the same
@@ -21,7 +21,15 @@ export type AgentErrorReason =
   | 'invalid_proposal'
   | 'invalid_execution'
   | 'rate_limited'
-  | 'workspace_rate_limited';
+  | 'workspace_rate_limited'
+  | 'memory_not_found'
+  | 'action_not_found'
+  | 'action_closed'
+  | 'action_expired'
+  | 'invalid_memory'
+  | 'invalid_action'
+  | 'invalid_summary'
+  | 'action_rate_limited';
 
 const REASONS: Record<AgentErrorReason, { code: ErrorCode; message: string }> = {
   conversation_not_found: { code: 'NOT_FOUND', message: 'Conversation not found.' },
@@ -44,6 +52,23 @@ const REASONS: Record<AgentErrorReason, { code: ErrorCode; message: string }> = 
     code: 'RATE_LIMITED',
     message: `You are sending messages faster than the assistant allows (${AGENT_RATE_LIMITS.perUserPerMinute} a minute, ${AGENT_RATE_LIMITS.perUserPerDay} a day). Try again shortly.`,
   },
+  memory_not_found: { code: 'NOT_FOUND', message: 'That memory was not found.' },
+  action_not_found: { code: 'NOT_FOUND', message: 'That action was not found.' },
+  action_closed: { code: 'CONFLICT', message: 'That action has already been handled.' },
+  action_expired: {
+    code: 'CONFLICT',
+    message: 'That suggestion expired. Ask the assistant again if you still want it.',
+  },
+  invalid_memory: { code: 'VALIDATION_ERROR', message: 'That memory could not be saved.' },
+  invalid_action: {
+    code: 'VALIDATION_ERROR',
+    message: 'The assistant suggested something it is not allowed to do here.',
+  },
+  invalid_summary: { code: 'VALIDATION_ERROR', message: 'The summary could not be saved.' },
+  action_rate_limited: {
+    code: 'RATE_LIMITED',
+    message: `The assistant has proposed too many changes recently (${AGENT_ACTION_LIMITS.perUserPerHour} an hour). Try again later.`,
+  },
   workspace_rate_limited: {
     code: 'RATE_LIMITED',
     message: 'This workspace has reached its daily limit of assistant replies. Try again tomorrow.',
@@ -62,7 +87,8 @@ export function fromAgentDbError(error: unknown): AppError | null {
   if (typeof message === 'string' && message in REASONS) {
     return agentError(message as AgentErrorReason, { cause: error });
   }
-  return fromCampaignDbError(error);
+  // Applications fall back to opportunities, campaigns, identity and workspaces.
+  return fromApplicationDbError(error);
 }
 
 export async function mapAgentDbErrors<T>(promise: Promise<T>): Promise<T> {

@@ -176,6 +176,24 @@ export const API_ROUTES: ReadonlyArray<readonly [HttpMethod, string, keyof Route
   ],
   [
     'POST',
+    '/api/workspaces/:workspaceId/agent/conversations/:conversationId/messages/stream',
+    'streamAgentMessage',
+  ],
+  [
+    'POST',
+    '/api/workspaces/:workspaceId/agent/conversations/:conversationId/cancel',
+    'cancelAgentTurn',
+  ],
+  // Personal assistant: briefing, memory, confirmable actions
+  ['GET', '/api/workspaces/:workspaceId/agent/briefing', 'getAgentBriefing'],
+  ['GET', '/api/workspaces/:workspaceId/agent/memories', 'listAgentMemories'],
+  ['POST', '/api/workspaces/:workspaceId/agent/memories', 'addAgentMemory'],
+  ['DELETE', '/api/workspaces/:workspaceId/agent/memories', 'clearAgentMemories'],
+  ['DELETE', '/api/workspaces/:workspaceId/agent/memories/:memoryId', 'deleteAgentMemory'],
+  ['POST', '/api/workspaces/:workspaceId/agent/actions/:actionId/confirm', 'confirmAgentAction'],
+  ['POST', '/api/workspaces/:workspaceId/agent/actions/:actionId/cancel', 'cancelAgentAction'],
+  [
+    'POST',
     '/api/workspaces/:workspaceId/agent/conversations/:conversationId/clarifications/:clarificationId/answer',
     'answerClarification',
   ],

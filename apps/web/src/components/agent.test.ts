@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ActionView, Briefing, MemoryView } from '@zuilt/agent';
 import type { AgentDetail } from './agent';
 
 /**
@@ -80,8 +81,80 @@ function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
       blocked: true,
     },
     aiConfigured: true,
+    actions: [],
+    memories: [],
     ...overrides,
   } as AgentDetail;
+}
+
+function action(overrides: Partial<ActionView> = {}): ActionView {
+  return {
+    id: 'a1',
+    conversationId: CONV,
+    tool: 'create_campaign',
+    label: 'Create a campaign',
+    summary: 'Create campaign “Frontend roles”',
+    details: ['Target role: Frontend engineer', 'Location: Lagos'],
+    status: 'proposed',
+    authorization: null,
+    automationMode: null,
+    campaignId: null,
+    applicationId: null,
+    outcome: null,
+    link: null,
+    errorReason: null,
+    createdAt: 'Sun 2026-12-27 11:00 AM WAT (UTC+01:00)',
+    expiresAt: 'Mon 2026-12-28 11:00 AM WAT (UTC+01:00)',
+    ...overrides,
+  };
+}
+
+function memory(overrides: Partial<MemoryView> = {}): MemoryView {
+  return {
+    id: 'mem1',
+    kind: 'preference',
+    body: 'Prefers remote roles',
+    evidence: 'I only want remote work',
+    source: 'chat',
+    conversationId: CONV,
+    createdAt: 'Sun 2026-12-27 11:00 AM WAT (UTC+01:00)',
+    ...overrides,
+  };
+}
+
+function briefing(overrides: Partial<Briefing> = {}): Briefing {
+  return {
+    generatedAt: 'Sun 2026-12-27 11:00 AM WAT (UTC+01:00)',
+    scope: { type: 'workspace' },
+    pendingApprovals: [
+      {
+        id: 'ap1',
+        applicationId: 'app1',
+        actionType: 'submit_application',
+        opportunityTitle: 'Frontend engineer',
+        company: 'Acme',
+        campaignName: 'Frontend roles',
+        requestedAt: 'Sun 2026-12-27 10:00 AM WAT (UTC+01:00)',
+      },
+    ],
+    followUps: [],
+    draftsToFinish: [],
+    readyToApply: [],
+    campaigns: [
+      {
+        id: 'c1',
+        name: 'Frontend roles',
+        status: 'active',
+        automation: 'Ask first',
+        autopilot: false,
+        opportunities: 3,
+        applications: 1,
+      },
+    ],
+    cvCount: 1,
+    nextSteps: [{ label: 'Review 1 approval', prompt: 'What is waiting for my approval?' }],
+    ...overrides,
+  };
 }
 
 const render = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -137,6 +210,67 @@ describe('agent page (new chat)', () => {
     const html = render(await AgentPage({ searchParams: Promise.resolve({ campaign: 'c1' }) }));
     expect(html).toMatch(/<option value="c1" selected="">/);
     expect(html).toContain('Ask about Frontend roles');
+    // The briefing is workspace-wide, so a campaign-scoped chat does not show it.
+    expect(html).not.toContain('Your briefing');
+  });
+
+  it('opens with the briefing from the backend', async () => {
+    backendData.mockImplementation(async (path: string) => {
+      if (path.endsWith('/agent/conversations')) return { aiConfigured: true, conversations: [] };
+      if (path.endsWith('/agent/briefing')) return { briefing: briefing() };
+      return { campaigns: [{ id: 'c1', name: 'Frontend roles' }] };
+    });
+    const html = render(await AgentPage({ searchParams: Promise.resolve({}) }));
+    expect(backendData).toHaveBeenCalledWith(`/api/workspaces/${WS}/agent/briefing`);
+    expect(html).toContain('aria-label="Your briefing"');
+    expect(html).toContain('waiting for your approval');
+    expect(html).toContain('1 active campaign · all on Ask first');
+    expect(html).toContain('Review 1 approval');
+  });
+
+  it('still renders the chat when the briefing cannot be loaded', async () => {
+    backendData.mockImplementation(async (path: string) => {
+      if (path.endsWith('/agent/conversations')) return { aiConfigured: true, conversations: [] };
+      if (path.endsWith('/agent/briefing')) throw new Error('backend down');
+      return { campaigns: [] };
+    });
+    const html = render(await AgentPage({ searchParams: Promise.resolve({}) }));
+    expect(html).toContain('id="agent-message"');
+    expect(html).not.toContain('Your briefing');
+  });
+});
+
+describe('briefing', () => {
+  it('lists only what is waiting, names Autopilot campaigns and offers next steps', () => {
+    const html = render(
+      createElement(AgentHome, {
+        workspaceId: WS,
+        campaigns: [],
+        aiConfigured: true,
+        briefing: briefing({
+          campaigns: [
+            { ...briefing().campaigns[0]!, autopilot: true, automation: 'Autopilot (limited)' },
+          ],
+        }),
+      }),
+    );
+    expect(html).toContain('<strong class="font-semibold">1</strong> waiting for your approval');
+    expect(html).not.toContain('due a follow-up');
+    expect(html).toContain('Autopilot on for Frontend roles');
+    expect(html).toContain('aria-label="Suggested next steps"');
+  });
+
+  it('says so when nothing is waiting', () => {
+    const html = render(
+      createElement(AgentHome, {
+        workspaceId: WS,
+        campaigns: [],
+        aiConfigured: true,
+        briefing: briefing({ pendingApprovals: [], campaigns: [], nextSteps: [] }),
+      }),
+    );
+    expect(html).toContain('Nothing is waiting on you right now.');
+    expect(html).not.toContain('Suggested next steps');
   });
 });
 
@@ -153,7 +287,8 @@ describe('empty state', () => {
     expect(html).toContain('Enter to send · Shift + Enter for a new line');
     // Nothing typed yet: the send button is disabled, and there is no stop button.
     expect(html).toMatch(/<button type="submit" disabled=""[^>]*aria-label="Send message"/);
-    expect(html).not.toContain('Stop waiting');
+    expect(html).not.toContain('Stop the reply');
+    expect(html).toContain('ZUILT asks before changing anything');
   });
 
   it('says so when the assistant AI is not configured', () => {
@@ -246,6 +381,96 @@ describe('conversation thread', () => {
       }),
     );
     expect(html).toContain('href="/app/agent?campaign=c1"');
+  });
+});
+
+describe('assistant cards in the thread', () => {
+  const withPayload = (payload: Record<string, unknown>) =>
+    detail({
+      messages: [
+        detail().messages[0]!,
+        { ...detail().messages[1]!, kind: 'reply', payload } as AgentDetail['messages'][number],
+      ],
+    });
+
+  it('shows confirm cards and memory chips attached to the reply that made them', () => {
+    const html = render(
+      createElement(AgentChat, {
+        workspaceId: WS,
+        initial: {
+          ...withPayload({ actionIds: ['a1'], memoryIds: ['mem1'] }),
+          actions: [action()],
+          memories: [memory()],
+        },
+      }),
+    );
+    expect(html).toContain('data-action-card');
+    expect(html).toContain('Create campaign “Frontend roles”');
+    expect(html).toContain('Needs your OK');
+    expect(html).toContain('Confirm');
+    expect(html).toContain('Not now');
+    expect(html).toContain('data-memory-chip');
+    expect(html).toContain('Remembered · Preference:');
+    expect(html).toContain('Prefers remote roles');
+    expect(html).toContain('Forget');
+  });
+
+  it('labels Autopilot results and marks a forgotten memory', () => {
+    const html = render(
+      createElement(AgentChat, {
+        workspaceId: WS,
+        initial: {
+          ...withPayload({ actionIds: ['a1'], memoryIds: ['gone'] }),
+          actions: [
+            action({
+              status: 'succeeded',
+              authorization: 'autopilot',
+              outcome: 'Campaign created.',
+              link: '/app/campaigns/c1',
+            }),
+          ],
+          memories: [],
+        },
+      }),
+    );
+    expect(html).toContain('Done on Autopilot');
+    expect(html).toContain('recorded in the audit log');
+    expect(html).toContain('href="/app/campaigns/c1"');
+    expect(html).not.toContain('>Confirm<');
+    expect(html).toContain('Forgotten');
+  });
+
+  it('shows proposals from a stopped turn at the end of the thread', () => {
+    const html = render(
+      createElement(AgentChat, {
+        workspaceId: WS,
+        initial: { ...detail(), actions: [action({ id: 'loose', summary: 'Loose proposal' })] },
+      }),
+    );
+    expect(html).toContain('Loose proposal');
+  });
+
+  it('notes statements left out by grounding and a stopped reply', () => {
+    const html = render(
+      createElement(AgentChat, {
+        workspaceId: WS,
+        initial: withPayload({
+          stopped: true,
+          removedClaims: [{ text: 'You led a team of 12.', unsupported: ['12'] }],
+        }),
+      }),
+    );
+    expect(html).toContain('Stopped');
+    expect(html).toContain('Left out 1 statement about you');
+    expect(html).toContain('You led a team of 12.');
+    expect(html).toContain('not in your information: 12');
+  });
+
+  it('shows the typing indicator when a reply is still running on the server', () => {
+    const html = render(
+      createElement(AgentChat, { workspaceId: WS, initial: { ...detail(), running: true } }),
+    );
+    expect(html).toContain('ZUILT is thinking…');
   });
 });
 

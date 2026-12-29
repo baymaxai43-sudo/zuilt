@@ -38,6 +38,10 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 | Live Gemini application drafts (structured output with the M9 `RESPONSE_SCHEMAS`, draft quality, how often grounding removes statements on real profiles)                                                                                                           | No live key used in this work; generation is tested with `TestOnlyScriptedAiProvider` and the grounding checks with unit fixtures                                                                                               | With `GEMINI_API_KEY` on Rumpty: prepare an application, write each draft kind, review removed statements                  |
 | Signed-in browser tests of `/app/applications` and `/app/applications/[id]` (tabs, edit, approval cards, Autopilot switch) at desktop/tablet/mobile widths                                                                                                          | No headless browser and no live Auth; pages are type-checked, built, server-render tested (`applications.test.ts`) and every API they call is covered by route tests; signed-out gating smoke-tested in CI                      | Playwright in CI (M12 at the latest), or with the live project                                                             |
 | Worker running the Application/Communication specialists end to end on Rumpty with a live AI key                                                                                                                                                                    | Covered by DB integration tests calling the runners with a scripted provider; no deployed worker run                                                                                                                            | After the migration is applied and the key is set                                                                          |
+| Agent PA migration on the live project (`20261230100000_agent_assistant.sql`: `agent_memories`, `agent_actions`, conversation summaries, new `private.*` functions)                                                                                                 | Not applied to any live database by rule; verified on Postgres 17 locally (fresh DB, applied twice) and Postgres 16 in CI                                                                                                       | Owner applies it after M1–M9 (`pnpm db:migrate`)                                                                           |
+| Live streamed assistant turn (`streamGenerateContent?alt=sse`: deltas, tool calls, thought signatures; Stop aborting the live request; reply quality and grounding removals on real profiles)                                                                       | No live key used; streaming is unit-tested with an injected `fetch`, the engine with `TestOnlyScriptedAiProvider`                                                                                                               | With `GEMINI_API_KEY` on Rumpty: chat, confirm an action, press Stop mid-reply                                             |
+| SSE through the real hosting path (Vercel browser → Rumpty load balancer: buffering, idle timeouts, disconnect → abort)                                                                                                                                             | No deployed services; covered by `server-stream.test.ts` (real HTTP server) and route tests                                                                                                                                     | After deploy: stream a long reply and press Stop                                                                           |
+| Signed-in browser tests of the assistant (briefing chips, live tool activity, confirm cards, memory chips, Settings → Assistant memory)                                                                                                                             | No headless browser and no live Auth; server-render tests and route tests only                                                                                                                                                  | Playwright in CI (M12 at the latest), or with the live project                                                             |
 
 ## Not implemented yet (by milestone)
 
@@ -88,7 +92,7 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   `ai_usage_events`); scheduled discovery from `discoveryFrequency` (runs are manual or requested by
   the agent; scheduling comes with M10); AI-written company research (notes are search results with
   their URLs, unverified); more search providers; expiring/closing stale listings; applying (M9).
-- **M9 (in review):** applications per opportunity with the CV version used, grounded AI drafts
+- **M9 (done):** applications per opportunity with the CV version used, grounded AI drafts
   (CV tailoring, cover letter, answers, outreach and follow-up messages), user edits, approvals with
   Autopilot, tracking, Application/Communication specialists. Not in M9 by design: **sending or
   submitting anything** (approvals stay `execution_status = 'not_started'`; M10 executes them and
@@ -97,11 +101,29 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   gaps, never an edited CV; reading application questions from the listing automatically (the user
   pastes them); AI-assisted matching (still rule-based); deleting applications (withdraw instead, so
   approvals stay on record); recipient email discovery (addresses are typed by the user).
+- **Agent PA (in review):** tool use, memory, confirmable actions with Autopilot, streaming with
+  Stop, briefing. Not in it by design: the assistant **sending** anything (it can only request M9
+  approvals; M10 executes); proactive messages or scheduled briefings; memory shared between members
+  or workspaces; editing a proposal before confirming (cancel and ask again); a cross-instance Stop.
 - **M10** OAuth integrations, email, more job types and cancellation on the M7 Postgres queue.
 - **M11** Credit ledger, plans, payments.
 - **M12** Analytics, monitoring, security review, launch readiness.
 
 ## Known gaps
+
+- **Agent PA:** `remember` saves a memory without a confirm card (the member's own stated
+  preference; shown as a chip with Forget, and in Settings). Memories reach the prompt as a labelled data block, not as instructions.
+- **Agent PA:** the Stop registry (`runningTurns`) lives in the API process. Closing the stream
+  cancels on any instance; the explicit `POST …/cancel` only reaches the turn on the same instance.
+  Fine for the single Rumpty service; needs sticky routing or a shared store if scaled out.
+- **Agent PA:** the M6 `sendAgentMessage` engine is still in `@zuilt/agent` (no route uses it);
+  remove it in a follow-up once the assistant has run live.
+- **Agent PA:** `containsNumber` is now exported from `@zuilt/applications` grounding so the
+  assistant reuses M9's number check.
+- **Agent PA:** a turn still runs inside the HTTP request (streamed); a crashed turn leaves a
+  `started` usage row that blocks the conversation for at most 2 minutes (`agent_busy`), as in M6.
+- **Agent PA:** follow-ups use M9 approvals (`send_followup`). If M10 adds follow-up scheduling
+  (`scheduleFollowUp` / `cancelFollowUp`), the `propose_follow_up` tool should switch to it.
 
 - **M9:** grounding is deterministic and conservative: numbers must appear in the cited sources,
   skills anywhere in the user's records, capitalised names in the records or the opening's

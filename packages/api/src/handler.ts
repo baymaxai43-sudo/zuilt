@@ -191,3 +191,67 @@ function safeOrigins(get?: () => string[]): string[] {
     return [];
   }
 }
+
+// ---------------------------------------------------------------------------
+// Streaming routes (server-sent events)
+// ---------------------------------------------------------------------------
+
+/** One server-sent event, encoded. */
+export function sseEvent(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+export interface StreamResult {
+  stream: ReadableStream<Uint8Array>;
+}
+
+/**
+ * Like createApiRoute, for a route that answers with a stream of server-sent events.
+ * Everything that can fail up front (auth, membership, validation, rate limits) fails
+ * with the normal JSON error envelope and status; once the stream starts, errors are
+ * sent as an `error` event by the handler.
+ */
+export function createStreamRoute<P extends RouteParams = RouteParams>(
+  getLogger: () => Logger,
+  handler: (ctx: ApiContext<P>) => Promise<StreamResult>,
+  options: RouteOptions = {},
+): RouteHandler {
+  return async function route(request, context) {
+    const started = performance.now();
+    const requestId = resolveRequestId(request);
+    const logger = getLogger().child({ requestId });
+    const path = options.logPath === false ? '(redacted)' : new URL(request.url).pathname;
+    const workspace = WorkspaceHint.fromRequest(request);
+    try {
+      assertAllowedOrigin(request, safeOrigins(options.allowedOrigins));
+      const params = ((await context?.params) ?? {}) as P;
+      const { stream } = await handler({ requestId, logger, request, params, workspace });
+      logger.info('stream started', {
+        method: request.method,
+        path,
+        durationMs: Math.round(performance.now() - started),
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store, no-transform',
+          'x-accel-buffering': 'no',
+          'x-request-id': requestId,
+        },
+      });
+    } catch (error) {
+      const envelope = toErrorEnvelope(error, requestId);
+      const status = httpStatusFor(error);
+      logger[status >= 500 ? 'error' : 'warn']('request failed', {
+        method: request.method,
+        path,
+        status,
+        code: envelope.error.code,
+        durationMs: Math.round(performance.now() - started),
+        err: error,
+      });
+      return json(envelope, status, requestId);
+    }
+  };
+}

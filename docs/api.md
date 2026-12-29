@@ -608,6 +608,58 @@ ConversationDetail` (the question is not asked again in this conversation). Unve
 suggestions from workspace chats are reviewed with the existing
 `POST …/profile/facts/:factId/review`.
 
+### Personal assistant (agent PA, `20261230100000`)
+
+All routes **auth + member**; memories, actions and running turns belong to the member who owns
+them (anyone else: `404`). `ConversationDetail` also carries `actions: Action[]` (proposals and
+results in this conversation), `memories: Memory[]` (saved from this conversation, still present)
+and `running` (a reply is being written right now). Assistant replies' `payload` may hold
+`toolsUsed`, `actionIds`, `memoryIds`, `removedClaims: { text, unsupported[] }[]`, `stopped`.
+
+`Memory = { id, kind: preference|fact|goal|constraint, body, evidence, source: chat|settings,
+conversationId, createdAt }`. `Action = { id, conversationId, tool, label, summary, details[],
+status: proposed|confirmed|succeeded|failed|cancelled|expired, authorization:
+user_confirmed|autopilot|null, automationMode, campaignId, applicationId, outcome, link,
+errorReason, createdAt, expiresAt }`. `Briefing = { generatedAt, scope, pendingApprovals[],
+followUps[], draftsToFinish[], readyToApply[], campaigns[], cvCount, nextSteps: { label, prompt }[] }`.
+
+New reasons: `memory_not_found`, `action_not_found` (404); `action_closed`, `action_expired` (409);
+`invalid_memory`, `invalid_action`, `invalid_summary` (`VALIDATION_ERROR`); `action_rate_limited`
+(429). Limits: 200 memories per member per workspace (`limit_reached`); 20 proposed actions per member
+per hour, 100 per workspace per day, 10 open per conversation; proposals expire after 24 h.
+
+#### `POST …/agent/conversations/:conversationId/messages/stream`
+
+Body `{ content }`. Rate limits, validation, `agent_busy`, `campaign_archived` answer the normal JSON
+envelope **before** streaming. Otherwise `200 text/event-stream` with events (each `data:` is JSON):
+`start { conversationId, userMessageId }`, `delta { text }`, `tool { name, label, status:
+running|done|failed }`, `action { action }`, `memory { memory }`, `done { outcome, messageId, content,
+removedClaims }` (`content` is the grounded reply and replaces the streamed text), `error { code,
+message }`. Closing the connection stops the turn; what was written is stored and marked stopped.
+`POST …/messages` (M6) runs the same turn and answers `201 { outcome, ...ConversationDetail }`.
+
+#### `POST …/agent/conversations/:conversationId/cancel`
+
+Body `{}` → `200 { cancelled: boolean }`: aborts the caller's running turn in this conversation (per
+API process).
+
+#### `GET /api/workspaces/:workspaceId/agent/briefing?campaignId=`
+
+`200 { briefing }` — what needs the member: approvals waiting, follow-ups due, approved but not yet
+sent, drafts to finish, campaigns with automation, suggested next steps.
+
+#### `GET | POST | DELETE /api/workspaces/:workspaceId/agent/memories` · `DELETE …/memories/:memoryId`
+
+GET → `200 { memories }` (the caller's own). POST `{ kind?, body }` → `201 { memory }` (source
+`settings`; a body already remembered, ignoring case, returns the existing memory). DELETE (all) → `200 { deleted: number }`. DELETE one →
+`200 { deleted: true }`.
+
+#### `POST /api/workspaces/:workspaceId/agent/actions/:actionId/confirm` · `…/cancel`
+
+Body `{}` → `200 { action }`. Confirm runs the proposed action as the member (status `succeeded` with
+`outcome`/`link`, or `failed` with `errorReason`); `409 action_closed` / `action_expired` when it was
+already handled or has expired. Cancel marks it `cancelled`.
+
 ## Opportunities (M8)
 
 Verified session, membership first (non-members `404 workspace_not_found`), unknown campaign

@@ -39,6 +39,14 @@ export const AGENT_RATE_LIMITS = {
   perWorkspacePerDay: 500,
 } as const;
 
+/** Limits on data-changing assistant actions (private.propose_agent_action; DB authoritative). */
+export const AGENT_ACTION_LIMITS = {
+  perUserPerHour: 20,
+  perWorkspacePerDay: 100,
+  openPerConversation: 10,
+  expiresAfterHours: 24,
+} as const;
+
 /** Most clarification questions asked at once (blocking ones first). */
 export const MAX_QUESTIONS_PER_TURN = 3;
 /** Most unverified suggestions stored from one reply. */
@@ -54,3 +62,20 @@ export const SAVE_TARGET_COPY: Record<SaveTarget, string> = {
 export const AI_NOT_CONFIGURED_COPY =
   'The assistant’s AI is not configured on this deployment yet, so it cannot write a reply. ' +
   'The checks below come from ZUILT’s own rules, not from the AI.';
+
+// ---------------------------------------------------------------------------
+// Personal assistant (memory, actions) — client-safe vocabulary
+// ---------------------------------------------------------------------------
+
+export const MEMORY_KINDS = ['preference', 'fact', 'goal', 'constraint'] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+export const MEMORY_KIND_COPY: Record<MemoryKind, string> = {
+  preference: 'Preference',
+  fact: 'About you',
+  goal: 'Goal',
+  constraint: 'Constraint',
+};
+
+export const MEMORY_LIMIT = 200;
+export const MEMORY_BODY_MAX = 500;

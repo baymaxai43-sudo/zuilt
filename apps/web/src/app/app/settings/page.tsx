@@ -14,6 +14,8 @@ import {
   RenameWorkspaceForm,
   TransferOwnershipForm,
 } from '@/components/settings-forms';
+import type { MemoryView } from '@zuilt/agent';
+import { AssistantMemorySettings } from '@/components/assistant-memory';
 import { Alert, Card, PageHeader } from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
@@ -33,9 +35,12 @@ export default async function WorkspaceSettingsPage() {
   const viewer = await requireAppViewer('/app/settings');
   const { active } = viewer;
   const ws = `/api/workspaces/${active.workspaceId}`;
-  const [{ workspace, details: dates }, { members }] = await Promise.all([
+  const [{ workspace, details: dates }, { members }, memories] = await Promise.all([
     backendData<{ workspace: Membership; details: { createdAt: string; updatedAt: string } }>(ws),
     backendData<{ members: WorkspaceMember[] }>(`${ws}/members`),
+    backendData<{ memories: MemoryView[] }>(`${ws}/agent/memories`)
+      .then((r) => r.memories)
+      .catch(() => null),
   ]);
   const details = { name: workspace.name, slug: workspace.slug, createdAt: dates.createdAt };
   const can = permissionsFor(active.role);
@@ -62,6 +67,24 @@ export default async function WorkspaceSettingsPage() {
           </>
         }
       />
+
+      <Card>
+        <h2
+          id="assistant-memory"
+          className="text-base font-semibold tracking-tight text-ink sm:text-lg"
+        >
+          Assistant memory
+        </h2>
+        <p className="mb-4 mt-1 text-sm text-muted">
+          Preferences and facts you asked ZUILT to remember. Only you can see them; the assistant
+          uses them in every conversation in this workspace.
+        </p>
+        {memories ? (
+          <AssistantMemorySettings workspaceId={active.workspaceId} initial={memories} />
+        ) : (
+          <Alert tone="info">Your assistant memory could not be loaded right now.</Alert>
+        )}
+      </Card>
 
       <Card>
         <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">General</h2>

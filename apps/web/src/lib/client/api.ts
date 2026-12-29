@@ -89,6 +89,114 @@ export function createApiClient(deps: ApiClientDeps) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Streaming (server-sent events)
+// ---------------------------------------------------------------------------
+
+export interface StreamEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+/** Incremental parser for a text/event-stream body (pure; unit-tested). */
+export class SseParser {
+  #buffer = '';
+
+  push(chunk: string): StreamEvent[] {
+    this.#buffer += chunk.replace(/\r\n/g, '\n');
+    const events: StreamEvent[] = [];
+    let index: number;
+    while ((index = this.#buffer.indexOf('\n\n')) >= 0) {
+      const block = this.#buffer.slice(0, index);
+      this.#buffer = this.#buffer.slice(index + 2);
+      let event = 'message';
+      const data: string[] = [];
+      for (const line of block.split('\n')) {
+        if (line.startsWith(':')) continue; // keep-alive comment
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (data.length === 0) continue;
+      try {
+        const parsed: unknown = JSON.parse(data.join('\n'));
+        if (typeof parsed === 'object' && parsed !== null) {
+          events.push({ event, data: parsed as Record<string, unknown> });
+        }
+      } catch {
+        // ignore a malformed event rather than break the whole reply
+      }
+    }
+    return events;
+  }
+}
+
+/**
+ * Outcome of a streamed request:
+ *  - `ok`: the stream ended (or the caller aborted it: `aborted`)
+ *  - an error envelope the API answered before streaming (429, 404, validation…)
+ *  - `fallback`: streaming is not possible from here (no stream support, network) —
+ *    the caller should use the non-streaming route instead
+ *  - `interrupted`: the connection dropped mid-reply (the server stops the turn)
+ */
+export type StreamOutcome =
+  | { ok: true; aborted?: boolean }
+  | ApiFailure
+  | { ok: false; fallback: true }
+  | { ok: false; interrupted: true };
+
+export function createStreamClient(deps: ApiClientDeps) {
+  return async function streamApi(
+    path: string,
+    body: unknown,
+    opts: { signal?: AbortSignal; onEvent: (event: StreamEvent) => void },
+  ): Promise<StreamOutcome> {
+    const base = deps.apiUrl();
+    if (!base) return NETWORK_ERROR;
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      accept: 'text/event-stream',
+    };
+    let response: Response;
+    try {
+      const token = await deps.accessToken();
+      if (token) headers.authorization = `Bearer ${token}`;
+      response = await deps.fetch(`${base}${path}`, {
+        method: 'POST',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers,
+        body: JSON.stringify(body),
+        signal: opts.signal,
+      });
+    } catch {
+      if (opts.signal?.aborted) return { ok: true, aborted: true };
+      return { ok: false, fallback: true };
+    }
+    const type = response.headers.get('content-type') ?? '';
+    if (!type.startsWith('text/event-stream') || !response.body) {
+      const json = (await response.json().catch(() => null)) as ApiResponse<unknown> | null;
+      if (json && json.ok === false) return json;
+      return { ok: false, fallback: true };
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const parser = new SseParser();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (const event of parser.push(decoder.decode(value, { stream: true }))) {
+          opts.onEvent(event);
+        }
+      }
+      return { ok: true };
+    } catch {
+      if (opts.signal?.aborted) return { ok: true, aborted: true };
+      return { ok: false, interrupted: true };
+    }
+  };
+}
+
 let browserSupabase: ReturnType<typeof createBrowserClient> | null = null;
 
 async function browserAccessToken(): Promise<string | null> {
@@ -100,6 +208,12 @@ async function browserAccessToken(): Promise<string | null> {
 }
 
 export const api = createApiClient({
+  apiUrl: () => clientConfig()?.apiUrl ?? null,
+  accessToken: browserAccessToken,
+  fetch: (input, init) => fetch(input, init),
+});
+
+export const streamApi = createStreamClient({
   apiUrl: () => clientConfig()?.apiUrl ?? null,
   accessToken: browserAccessToken,
   fetch: (input, init) => fetch(input, init),

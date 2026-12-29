@@ -221,7 +221,7 @@ export function extractNumbers(text: string): string[] {
   return [...text.matchAll(/\d+(?:[.,]\d+)*/g)].map((m) => m[0].replace(/,(?=\d{3}\b)/g, ''));
 }
 
-function containsNumber(haystack: string, n: string): boolean {
+export function containsNumber(haystack: string, n: string): boolean {
   const normalised = haystack.replace(/(\d),(?=\d{3}\b)/g, '$1');
   return new RegExp(`(^|[^\\d.])${escapeRe(n)}(?![\\d])`).test(normalised);
 }
