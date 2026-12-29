@@ -865,4 +865,3 @@ another method).
   use the same services).
 - Bearer tokens accepted by Supabase Auth are trusted for up to 60 s (cached by SHA-256 hash, never
   past the token's own expiry); refusals are never cached.
-

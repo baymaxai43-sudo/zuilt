@@ -982,6 +982,7 @@ The web app and the backend deploy separately:
 The web app is now one chat; see [product-flow.md](product-flow.md) for what the member sees.
 
 **Web (`apps/web`).**
+
 - Shell (`components/app-shell.tsx`): slim sidebar with New chat, Recent chats
   (`components/recent-chats.tsx`, loaded in the browser after paint from
   `GET …/agent/conversations?limit=40`, reloaded on navigation and on the `zuilt:chats-changed`
@@ -990,7 +991,7 @@ The web app is now one chat; see [product-flow.md](product-flow.md) for what the
 - Navigation (`lib/navigation.ts`): `NAV_ITEMS` = Settings, Billing. `REMOVED_PAGES` lists old URLs;
   `next.config.ts` redirects them (temporary redirects) to `/app/agent` (Integrations →
   `/app/settings/integrations`). `/app` redirects to `/app/agent`. Removed: `app/app/{activity,
-  applications, campaigns, cv-library, profile, [section]}` and components `activity.tsx`,
+applications, campaigns, cv-library, profile, [section]}` and components `activity.tsx`,
   `applications.tsx`, `campaigns.tsx`, `campaign-card.tsx`, `opportunities.tsx`,
   `profile-editor.tsx` (`firstError` moved to `lib/client/api.ts`). `cv-library.tsx` stays only for
   the onboarding CV step. Billing is a plain page (`app/app/billing`).
@@ -1008,6 +1009,7 @@ The web app is now one chat; see [product-flow.md](product-flow.md) for what the
   arrives.
 
 **Assistant turn (`packages/agent/src/assistant/engine.ts`).**
+
 - After the rate-limit check, the thread read + message insert, the member's records/checks,
   memory (40 most recent) and — on a new chat only — the briefing are read in parallel.
 - Events: `start`, then `status` "Reading your profile…", "Thinking…", "<lookup>…" before each
@@ -1030,4 +1032,3 @@ read of the thread failed. The fix makes that path impossible to end on: the thr
 throws on a failed read (browser fallback with retry), the API detail no longer fails when the
 checks fail, server reads time out instead of hanging, and each message renders inside its own
 boundary. If it recurs, the server log line `thread not loaded on the server` names the cause.
-

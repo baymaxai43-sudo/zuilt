@@ -46,15 +46,15 @@ with a "Try again" button — never an error page.
 
 ## Removed pages and where their jobs went
 
-| Old page                          | Old URL now goes to          | Where the job happens now                                                    |
-| --------------------------------- | ---------------------------- | ---------------------------------------------------------------------------- |
-| Overview                          | `/app/agent`                 | The chat is the home page.                                                   |
-| CV Library (and Profile)          | `/app/agent`                 | In the chat. Attaching a CV in the composer arrives in the next phase.       |
-| Campaigns (list, new, detail)     | `/app/agent`                 | Say what you want in a chat; the assistant creates/updates the campaign.     |
-| Opportunities                     | `/app/agent`                 | Ask in the chat ("find …"); results are reported in the chat.                |
-| Applications (list, detail)       | `/app/agent`                 | Drafts and approvals are handled through the chat.                           |
-| Activity                          | `/app/agent`                 | Background work reports in the chat; there is no separate feed.              |
-| Integrations (nav placeholder)    | `/app/settings/integrations` | Settings → Integrations (Gmail).                                             |
+| Old page                       | Old URL now goes to          | Where the job happens now                                                |
+| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------ |
+| Overview                       | `/app/agent`                 | The chat is the home page.                                               |
+| CV Library (and Profile)       | `/app/agent`                 | In the chat. Attaching a CV in the composer arrives in the next phase.   |
+| Campaigns (list, new, detail)  | `/app/agent`                 | Say what you want in a chat; the assistant creates/updates the campaign. |
+| Opportunities                  | `/app/agent`                 | Ask in the chat ("find …"); results are reported in the chat.            |
+| Applications (list, detail)    | `/app/agent`                 | Drafts and approvals are handled through the chat.                       |
+| Activity                       | `/app/agent`                 | Background work reports in the chat; there is no separate feed.          |
+| Integrations (nav placeholder) | `/app/settings/integrations` | Settings → Integrations (Gmail).                                         |
 
 The tables, services and API routes behind these pages are unchanged, so the assistant's tools and
 the background worker keep using them.

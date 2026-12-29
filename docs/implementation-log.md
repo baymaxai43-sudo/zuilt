@@ -72,14 +72,15 @@ Goal: a straight, plain, chat-first product. Spec: the agreed upgrade spec (spee
 navigation, recent chats). Phases 3–5 were deferred by the owner.
 
 **What made first words slow (and the fixes):**
+
 1. Model thinking at the model's default on every round (up to 3 rounds + a final one) →
    `thinking: 'low'` on chat calls (`packages/ai`: `thinkingConfigFor`, 400 → retry without).
-2. A long-thread summary model call *before* the reply → now written after the reply.
+2. A long-thread summary model call _before_ the reply → now written after the reply.
 3. Sequential opening reads (thread, then records/memory/briefing) → in parallel with the message
    insert; briefing only on a new chat; memory capped at 40; WORK PLAN block dropped from the prompt.
 4. Nothing on screen until text → a `status` event right after `start`.
 5. Every API call re-verified the token with Supabase Auth → 60 s verified-token cache.
-Per-phase timings are logged (`timingsMs`).
+   Per-phase timings are logged (`timingsMs`).
 
 **Changed:** `packages/ai/src/index.ts` (+`thinking.test.ts`), `packages/agent/src/assistant/{engine,
 prompt}.ts`, `packages/agent/src/{schemas,service,assessment,specialist-runners}.ts` (copy no longer
