@@ -293,3 +293,17 @@ describe('composer keys', () => {
     expect(composerKeyAction({ key: 'a', shiftKey: false })).toBeNull();
   });
 });
+
+describe('attach a CV', () => {
+  it('the new-chat composer has an attach button that takes a PDF or Word file', () => {
+    const out = html(createElement(AgentHome, { workspaceId: WS }));
+    expect(out).toContain('aria-label="Attach your CV (PDF or Word)"');
+    expect(out).toContain('type="file"');
+    expect(out).toContain('accept=".pdf,.docx,');
+  });
+
+  it('a thread composer has the attach button too', () => {
+    const open = html(createElement(AgentChat, { workspaceId: WS, initial: detail() }));
+    expect(open).toContain('aria-label="Attach your CV (PDF or Word)"');
+  });
+});

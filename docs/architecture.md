@@ -993,8 +993,8 @@ The web app is now one chat; see [product-flow.md](product-flow.md) for what the
   `/app/settings/integrations`). `/app` redirects to `/app/agent`. Removed: `app/app/{activity,
 applications, campaigns, cv-library, profile, [section]}` and components `activity.tsx`,
   `applications.tsx`, `campaigns.tsx`, `campaign-card.tsx`, `opportunities.tsx`,
-  `profile-editor.tsx` (`firstError` moved to `lib/client/api.ts`). `cv-library.tsx` stays only for
-  the onboarding CV step. Billing is a plain page (`app/app/billing`).
+  `profile-editor.tsx` (`firstError` moved to `lib/client/api.ts`). `cv-library.tsx` and the
+  onboarding CV step were removed in phase 2 (§17). Billing is a plain page (`app/app/billing`).
 - Chat (`components/agent.tsx`, `agent-assistant.tsx`): messages only, one status line while
   working, confirm cards for actions waiting for an OK (one line once settled). Every message is
   wrapped in an error boundary so one bad message cannot take the thread down. A new chat creates
@@ -1032,3 +1032,22 @@ read of the thread failed. The fix makes that path impossible to end on: the thr
 throws on a failed read (browser fallback with retry), the API detail no longer fails when the
 checks fail, server reads time out instead of hanging, and each message renders inside its own
 boundary. If it recurs, the server log line `thread not loaded on the server` names the cause.
+
+## 17. One-flow chat, phase 2: CV in the chat (2026-12-29)
+
+- **Web.** `lib/client/cv-upload.ts`: `cvFileProblem` (PDF/DOCX by name, ≤10 MB, not empty),
+  `attachCv` (`POST …/cvs/uploads` → `PUT` to the signed storage URL → `…/complete` →
+  `…/use`, reporting each step), `attachedCvMessage`. `components/agent.tsx`: a paperclip in the
+  composer and drop-anywhere on the chat column; in a thread the upload shows as a user bubble with
+  one status line, then the message "Attached my CV “file”." is sent as a normal turn; on an empty
+  chat the conversation is created first and the thread attaches on mount.
+- **API / identity.** `useCvVersion` (`packages/identity/src/pipeline.ts`): extraction (if
+  configured and not yet succeeded), then `private.review_professional_fact(id, 'accept')` for each
+  `ai_extracted_unverified`, non-rejected, non-campaign fact of the version in one transaction — the
+  same audited path as a manual review. Reading failures are returned (`extraction: failed`,
+  `reason`), never thrown as errors to the chat. CV structuring runs with low model thinking.
+- **Assistant.** The prompt has a CV block (summary + 2–3 bullet plan, location rule: chat > CV city >
+  ask once, never ask for confirmation); the first status line says "Reading your CV…" for such a
+  turn.
+- **Onboarding.** `/onboarding/cv` marks the step done (`POST /api/onboarding/cv {action:"skip"}`)
+  and redirects to the chat; onboarding is one step (workspace).

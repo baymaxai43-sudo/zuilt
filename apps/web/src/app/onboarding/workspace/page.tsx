@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import type { PendingInvitation } from '@zuilt/workspaces';
 import { SignOutButton } from '@/components/auth-forms';
-import { Alert, Badge, Brand, Card, PageShell } from '@/components/ui';
+import { Alert, Brand, Card, PageShell } from '@/components/ui';
 import { AcceptInvitationButton, CreateWorkspaceForm } from '@/components/workspace-forms';
 import { backendData } from '@/lib/server/backend';
 import { nextStepFor, requireSignedIn } from '@/lib/server/viewer';
@@ -27,7 +27,6 @@ export default async function WorkspaceStep() {
         <SignOutButton />
       </div>
       <div>
-        <Badge tone="brand">Step 1 of 2</Badge>
         <h1 className="mt-3 text-2xl font-bold tracking-tight text-ink sm:text-[1.75rem]">
           Set up your workspace
         </h1>

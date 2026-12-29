@@ -1011,3 +1011,41 @@ worker `--once` and SIGTERM drain.
 **Issues found and fixed during M1:** postgres.js reserved connections have no `begin()` — the runner
 now drives `begin/commit/rollback` explicitly on the reserved connection (caught by the integration
 test); `next start` keeps serving 500s after an instrumentation error — it now exits with code 1.
+
+## 2026-12-29 — One-flow chat, phase 2: attach your CV in the chat
+
+**Why (owner, 2026-12-29):** the CV Library page and the onboarding CV step were removed in phase 1;
+a CV now arrives where everything else happens — in the chat — and is used straight away, with no
+review or "confirm your identity" step.
+
+**What the member does:** clicks the paperclip in the composer (or drops a PDF/DOCX anywhere on the
+chat). The chat shows the file and one status line, "Uploading your CV…" → "Checking the file…" →
+"Reading your CV…", then sends "Attached my CV “file.pdf”." The assistant answers with a short
+profile summary (skills, roles, years, location, 5–8 search keywords) and a 2–3 bullet search plan.
+Location: what the member said in the chat wins, then the CV's city, otherwise it asks once. It
+never asks to confirm the CV. A CV that cannot be read is stored and the chat says why in plain
+words.
+
+**Changed:**
+
+- `packages/identity/src/pipeline.ts`: `useCvVersion` — reads the version (when reading is
+  configured and not done yet), then accepts every unreviewed fact from that version through the
+  audited `private.review_professional_fact` (same audit as a manual review; rejected facts stay
+  rejected; campaign-scoped facts untouched). Reading problems are returned, not thrown.
+- `packages/identity/src/extraction/structure.ts`: CV reading asks the model for low thinking.
+- `packages/api`: `POST …/cvs/:cvId/versions/:versionId/use` (`useCvVersion`); 95 routes.
+- `packages/agent/src/assistant/{prompt,engine}.ts`: CV rules in the prompt; the first status line
+  of a turn whose message starts "Attached my CV" is "Reading your CV…".
+- Web: `lib/client/cv-upload.ts` (file checks, upload → complete → use, the message to send);
+  `components/agent.tsx` (attach button, drop anywhere, upload status in the thread, a new chat
+  started by attaching a CV); `/onboarding/cv` now marks the step done and goes to the chat; the
+  "Step 1 of 2" badge on the workspace step is gone. Removed `components/cv-library.tsx`,
+  `components/onboarding-cv.tsx` and `SkipCvButton`.
+
+**Tests:** `useCvVersion` (identity integration: accepts every fact with an audit row, keeps
+rejected ones, not-configured and failed reads), the `use` route (API integration), route count
+95, the prompt's CV rules, the upload helper (`cv-upload.test.ts`: file checks, title, message,
+upload → complete → use, storage failure, refused step) and the attach button in both composers.
+Totals in the PR.
+
+**Migrations:** none. **Env:** none.

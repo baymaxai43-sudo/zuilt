@@ -56,6 +56,7 @@ export const API_ROUTES: ReadonlyArray<readonly [HttpMethod, string, keyof Route
     '/api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/extract',
     'extractCvVersion',
   ],
+  ['POST', '/api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/use', 'useCvVersion'],
   [
     'GET',
     '/api/workspaces/:workspaceId/cvs/:cvId/versions/:versionId/download',

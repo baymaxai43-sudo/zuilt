@@ -23,7 +23,19 @@ it.
 them) and the composer.
 
 **The composer** is a roomy box: Enter sends, Shift+Enter adds a line, the round button sends; while
-a reply is being written it becomes **Stop**.
+a reply is being written it becomes **Stop**. The paperclip attaches a CV (PDF or Word, up to
+10 MB); a file can also be dropped anywhere on the chat.
+
+**Attaching a CV** shows the file name as the member's message and one status line: "Uploading your
+CV…", "Checking the file…", "Reading your CV…". What the CV says goes into the profile straight
+away — there is no review or confirm step. The chat then says "Attached my CV “file.pdf”." and
+ZUILT replies with a short profile summary (skills, roles, years, location, search keywords) and a
+2–3 bullet search plan. Where to search: what the member said in the chat wins, otherwise the CV's
+city; if neither is known ZUILT asks once. If the CV cannot be read (e.g. a scanned image), it is
+still stored and the chat says why and asks for the key details instead.
+
+**Signing up** is one step after the account: set up a workspace, then straight into the chat (the
+separate CV step is gone).
 
 **A reply** appears in three steps, with nothing else on screen:
 
@@ -49,7 +61,7 @@ with a "Try again" button — never an error page.
 | Old page                       | Old URL now goes to          | Where the job happens now                                                |
 | ------------------------------ | ---------------------------- | ------------------------------------------------------------------------ |
 | Overview                       | `/app/agent`                 | The chat is the home page.                                               |
-| CV Library (and Profile)       | `/app/agent`                 | In the chat. Attaching a CV in the composer arrives in the next phase.   |
+| CV Library (and Profile)       | `/app/agent`                 | In the chat: attach a CV with the paperclip or drop it on the chat.      |
 | Campaigns (list, new, detail)  | `/app/agent`                 | Say what you want in a chat; the assistant creates/updates the campaign. |
 | Opportunities                  | `/app/agent`                 | Ask in the chat ("find …"); results are reported in the chat.            |
 | Applications (list, detail)    | `/app/agent`                 | Drafts and approvals are handled through the chat.                       |

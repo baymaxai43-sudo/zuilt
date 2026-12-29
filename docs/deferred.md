@@ -283,3 +283,12 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   disable it if the hosting plan does not sleep or if the minutes matter.
 - **Phases 3–5** (campaign = chat, find + email, Autopilot default) were not started on 2026-12-29
   by the owner's decision.
+- **Phase 2 (CV in chat):** no browser (Playwright) test of picking or dropping a file; guarded by
+  the upload-helper tests, composer render tests, and the `use` route + `useCvVersion` integration
+  tests on throwaway Postgres. A live attach with the real model (summary quality, time to the
+  reply) and the live storage upload on Vercel/Rumpty is the owner's verification step.
+- **Phase 2:** the CV is read inside the `use` request (synchronous, as in M4); a long CV holds the
+  request up to the model timeout. Moving it to the worker is not done.
+- **Phase 2:** facts from an attached CV are accepted without review. A member who wants one removed
+  says so in the chat; there is no profile page to edit facts any more.
+- **Phase 2:** only the first file of a multi-file drop is attached; image CVs are not read (no OCR).

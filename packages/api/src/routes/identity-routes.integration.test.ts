@@ -140,6 +140,7 @@ describe.skipIf(!baseUrl)('identity & CV library routes (TEST_DATABASE_URL)', ()
       anon.call(routes.deleteCv, { method: 'DELETE', params: { ...w, cvId: id } }),
       anon.call(routes.completeCvUpload, { params: { ...w, cvId: id, versionId: id }, body: {} }),
       anon.call(routes.extractCvVersion, { params: { ...w, cvId: id, versionId: id }, body: {} }),
+      anon.call(routes.useCvVersion, { params: { ...w, cvId: id, versionId: id }, body: {} }),
       anon.call(routes.downloadCvVersion, { params: { ...w, cvId: id, versionId: id } }),
       anon.call(routes.listPortfolio, { params: w }),
       anon.call(routes.addPortfolioSource, { params: w, body: { url: 'ada.dev' } }),
@@ -267,6 +268,24 @@ describe.skipIf(!baseUrl)('identity & CV library routes (TEST_DATABASE_URL)', ()
       params: { workspaceId: ws, cvId, versionId },
     });
     expect(dl.body.data).toMatchObject({ expiresInSeconds: 60 });
+
+    // One-flow chat: "use" puts the rest straight into the profile (no review step).
+    const used = await member.browser.call(routes.useCvVersion, {
+      params: { workspaceId: ws, cvId, versionId },
+      body: {},
+    });
+    expect(used.status).toBe(200);
+    expect(used.body.data).toMatchObject({ extraction: 'already_done', accepted: 1 });
+    const after = await member.browser.call(routes.getProfile, { params: { workspaceId: ws } });
+    expect(after.body.data.profile.pending).toEqual([]);
+    expect(
+      (
+        await outsider.browser.call(routes.useCvVersion, {
+          params: { workspaceId: ws, cvId, versionId },
+          body: {},
+        })
+      ).status,
+    ).toBe(404);
 
     // Onboarding can now record that a CV was uploaded.
     const onboarding = await member.browser.call(routes.onboardingCv, {
