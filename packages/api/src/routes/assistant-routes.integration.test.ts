@@ -253,15 +253,24 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
       (await owner.browser.call(routes.cancelAgentTurn, { params: c, body: {} })).body.data,
     ).toEqual({ cancelled: false });
 
-    // Closing the connection also cancels (request signal).
+    // Closing the connection (a reload) does NOT cancel: the turn keeps running on the
+    // server until it finishes or the member presses Stop.
     const closing = new AbortController();
     ai = new TestOnlyScriptedAiProvider(() => ({ hang: true }));
     const viaSignal = stream(owner.browser, c, { content: 'Another' }, closing.signal);
     await new Promise((r) => setTimeout(r, 100));
     closing.abort();
-    const ended = await viaSignal.catch(() => null);
-    // Either the client saw the stream end, or its read was aborted; the turn must be over.
-    expect(ended === null || ended.events.at(-1)?.event === 'done').toBe(true);
+    await viaSignal.catch(() => null);
+    await new Promise((r) => setTimeout(r, 100));
+    const still = await owner.browser.call(routes.getConversation, { params: c });
+    expect(still.body.data.running).toBe(true);
+    let stopped = false;
+    for (let i = 0; i < 50 && !stopped; i++) {
+      stopped = (await owner.browser.call(routes.cancelAgentTurn, { params: c, body: {} })).body
+        .data.cancelled;
+      if (!stopped) await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(stopped).toBe(true);
     for (let i = 0; i < 50; i++) {
       const d = await owner.browser.call(routes.getConversation, { params: c });
       if (!d.body.data.running) break;
