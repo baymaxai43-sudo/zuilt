@@ -26,7 +26,7 @@ export function LogoMark({ className = 'h-7 w-7' }: { className?: string }) {
     <span
       aria-hidden
       className={cx(
-        'inline-grid shrink-0 place-items-center rounded-[0.6rem] bg-gradient-to-br from-brand-500 via-brand-700 to-violet-700 text-white shadow-glow',
+        'inline-grid shrink-0 place-items-center rounded-[0.7rem] bg-ink text-white shadow-[0_6px_16px_-6px_rgb(11_16_32/0.55)]',
         className,
       )}
     >
@@ -88,7 +88,7 @@ export function Card({
   return (
     <Tag
       className={cx(
-        'w-full rounded-card border border-line bg-white shadow-card',
+        'glass-card w-full',
         padded && 'p-5 sm:p-7',
         className,
       )}
@@ -124,15 +124,7 @@ export function CardHeader({
 /** Centered single-column shell for onboarding and other focused flows. */
 export function PageShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
-    <div className="relative min-h-dvh overflow-hidden bg-surface">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-brand-50 to-transparent"
-      />
-      <div
-        aria-hidden
-        className="bg-grid pointer-events-none absolute inset-x-0 top-0 h-80 [mask-image:linear-gradient(to_bottom,black,transparent)]"
-      />
+    <div className="relative min-h-dvh overflow-hidden">
       <main
         className={cx(
           'relative mx-auto flex min-h-dvh w-full flex-col justify-center gap-6 px-4 py-12 sm:px-6',
@@ -187,20 +179,20 @@ export function buttonClasses({
 }: { variant?: ButtonVariant; size?: ButtonSize; className?: string } = {}): string {
   const styles: Record<ButtonVariant, string> = {
     primary:
-      'bg-brand text-white shadow-[0_1px_0_rgb(255_255_255/0.15)_inset,0_1px_2px_rgb(15_23_42/0.2)] hover:bg-brand-700 disabled:bg-brand-300',
+      'bg-ink text-white shadow-[0_8px_20px_-10px_rgb(11_16_32/0.6)] hover:bg-black disabled:bg-slate-400',
     secondary:
-      'border border-line-strong bg-white text-ink shadow-card hover:border-slate-400 hover:bg-slate-50 disabled:text-slate-400',
-    subtle: 'bg-brand-50 text-brand-700 hover:bg-brand-100 disabled:text-brand-300',
-    ghost: 'text-muted hover:bg-slate-100 hover:text-ink disabled:text-slate-300',
+      'border border-white/80 bg-white/75 text-ink shadow-card backdrop-blur hover:bg-white disabled:text-slate-400',
+    subtle: 'bg-white/60 text-ink hover:bg-white/90 disabled:text-slate-400',
+    ghost: 'text-muted hover:bg-white/60 hover:text-ink disabled:text-slate-300',
     danger: 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300',
   };
   const sizes: Record<ButtonSize, string> = {
-    sm: 'h-8 gap-1.5 rounded-lg px-3 text-[13px]',
-    md: 'h-10 gap-2 rounded-control px-4 text-sm',
-    lg: 'h-12 gap-2 rounded-control px-6 text-[15px]',
+    sm: 'h-8 gap-1.5 rounded-full px-3.5 text-[13px]',
+    md: 'h-10 gap-2 rounded-full px-5 text-sm',
+    lg: 'h-12 gap-2 rounded-full px-7 text-[15px]',
   };
   return cx(
-    'inline-flex select-none items-center justify-center whitespace-nowrap font-semibold transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed',
+    'inline-flex select-none items-center justify-center whitespace-nowrap font-semibold transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 focus-visible:ring-offset-2 disabled:cursor-not-allowed',
     sizes[size],
     styles[variant],
     className,
@@ -250,7 +242,7 @@ export function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
 
 /** Shared look of text inputs, selects and textareas. */
 export const controlClass =
-  'w-full rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-[15px] text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 aria-invalid:border-red-500 aria-invalid:ring-red-500/15 sm:text-sm';
+  'w-full rounded-control border border-white/80 bg-white/80 px-3.5 py-2.5 text-[15px] text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-300 focus:border-ink/40 focus:ring-4 focus:ring-ink/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 aria-invalid:border-red-500 aria-invalid:ring-red-500/15 sm:text-sm';
 
 export function Label({ htmlFor, children }: { htmlFor: string; children: ReactNode }) {
   return (
@@ -503,7 +495,7 @@ export function PageSkeleton({ label = 'Loading' }: { label?: string }) {
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="rounded-card border border-line bg-white p-6 shadow-card">
+          <div key={i} className="glass-card p-6">
             <Skeleton className="h-5 w-40" />
             <Skeleton className="mt-4 h-3 w-full" />
             <Skeleton className="mt-2 h-3 w-5/6" />
@@ -526,17 +518,17 @@ export function Tabs({
 }) {
   return (
     <nav aria-label={label} className="flex w-full overflow-x-auto">
-      <div className="inline-flex gap-1 rounded-control border border-line bg-white p-1 shadow-card">
+      <div className="glass inline-flex gap-1 rounded-full p-1">
         {items.map((item) => (
           <Link
             key={String(item.href)}
             href={item.href as Route}
             aria-current={item.current ? 'page' : undefined}
             className={cx(
-              'whitespace-nowrap rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
+              'whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition-colors',
               item.current
                 ? 'bg-ink text-white shadow-sm'
-                : 'text-muted hover:bg-slate-100 hover:text-ink',
+                : 'text-muted hover:bg-white/70 hover:text-ink',
             )}
           >
             {item.label}

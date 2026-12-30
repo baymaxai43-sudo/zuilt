@@ -23,7 +23,7 @@ const NAV_ICONS: Record<string, IconName> = {
 };
 
 const linkClass =
-  'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand/40';
+  'flex items-center gap-2.5 rounded-full px-3.5 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ink/30';
 
 /**
  * Signed-in shell: a slim left sidebar (New chat, Recent chats, Settings, Billing,
@@ -74,7 +74,7 @@ export function AppShell({
         onClick={close}
         className={cx(
           linkClass,
-          'border border-line bg-white text-ink shadow-card hover:bg-slate-50',
+          'bg-ink text-white shadow-[0_8px_20px_-10px_rgb(11_16_32/0.6)] hover:bg-black',
         )}
       >
         <Icon name="plus" className="h-4 w-4" />
@@ -89,7 +89,7 @@ export function AppShell({
           onNavigate={close}
         />
       </nav>
-      <nav aria-label="Main" className="border-t border-line pt-2">
+      <nav aria-label="Main" className="border-t border-white/60 pt-2">
         <ul className="flex flex-col gap-0.5">
           {NAV_ITEMS.map((item) => {
             const current = isActiveNavItem(item, pathname);
@@ -101,7 +101,7 @@ export function AppShell({
                   aria-current={current ? 'page' : undefined}
                   className={cx(
                     linkClass,
-                    current ? 'bg-slate-100 text-ink' : 'text-slate-600 hover:bg-slate-50',
+                    current ? 'bg-ink text-white' : 'text-slate-700 hover:bg-white/70',
                   )}
                 >
                   <Icon name={NAV_ICONS[item.href] ?? 'settings'} className="h-4 w-4" />
@@ -129,21 +129,21 @@ export function AppShell({
 
   return (
     <ToastProvider>
-      <div className="flex min-h-dvh bg-white">
-        <aside className="hidden w-64 shrink-0 border-r border-line bg-surface lg:sticky lg:top-0 lg:block lg:h-dvh">
-          {sidebar}
+      <div className="flex min-h-dvh">
+        <aside className="hidden w-72 shrink-0 p-3 lg:sticky lg:top-0 lg:block lg:h-dvh">
+          <div className="glass h-full rounded-[1.75rem]">{sidebar}</div>
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Below lg: menu (recent chats, settings) beside New chat. */}
-          <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-white px-3 lg:hidden">
+          <header className="glass-strong sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-x-0 border-t-0 px-3 lg:hidden">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open menu and recent chats"
               aria-expanded={drawerOpen}
               aria-controls="app-drawer"
-              className="rounded-lg p-2 text-ink hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              className="rounded-full p-2 text-ink hover:bg-white/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
             >
               <Icon name="menu" className="h-5 w-5" />
             </button>
@@ -151,7 +151,7 @@ export function AppShell({
             <Link
               href={NEW_CHAT_HREF}
               aria-label="New chat"
-              className="ml-auto rounded-lg p-2 text-ink hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              className="ml-auto rounded-full bg-ink p-2 text-white hover:bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
             >
               <Icon name="plus" className="h-5 w-5" />
             </Link>
@@ -163,13 +163,13 @@ export function AppShell({
                 type="button"
                 aria-label="Close menu"
                 onClick={close}
-                className="absolute inset-0 bg-slate-900/40"
+                className="absolute inset-0 bg-slate-900/30 backdrop-blur-[2px]"
               />
               <div
                 role="dialog"
                 aria-modal="true"
                 aria-label="Menu"
-                className="absolute inset-y-0 left-0 w-[85vw] max-w-xs bg-surface shadow-xl"
+                className="glass-strong absolute inset-y-2 left-2 w-[85vw] max-w-xs rounded-[1.75rem]"
               >
                 {sidebar}
               </div>
@@ -200,17 +200,15 @@ export function SettingsTabs({ current }: { current: 'workspace' | 'integrations
     { key: 'integrations', label: 'Integrations', href: '/app/settings/integrations' as Route },
   ];
   return (
-    <nav aria-label="Settings sections" className="flex gap-1 border-b border-line">
+    <nav aria-label="Settings sections" className="glass inline-flex w-fit gap-1 rounded-full p-1">
       {items.map((i) => (
         <Link
           key={i.key}
           href={i.href}
           aria-current={i.key === current ? 'page' : undefined}
           className={cx(
-            '-mb-px border-b-2 px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-            i.key === current
-              ? 'border-ink text-ink'
-              : 'border-transparent text-muted hover:text-ink',
+            'rounded-full px-4 py-1.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ink/30',
+            i.key === current ? 'bg-ink text-white' : 'text-muted hover:bg-white/70 hover:text-ink',
           )}
         >
           {i.label}
