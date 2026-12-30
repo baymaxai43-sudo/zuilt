@@ -250,3 +250,49 @@ body {
   background: linear-gradient(90deg, rgb(255 255 255 / 0.5) 25%, rgb(255 255 255 / 0.85) 37%, rgb(255 255 255 / 0.5) 63%);
   background-size: 400% 100%;
 }
+
+/* Chat (Hark-style): assistant replies sit on clean white cards; the composer floats as a
+   frosted pill with the attach button on the left and a round black send on the right. */
+@utility reply-card {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 1.35rem;
+  border-bottom-left-radius: 0.5rem;
+  background-color: rgb(255 255 255 / 0.94);
+  border: 1px solid rgb(255 255 255 / 0.9);
+  box-shadow: var(--shadow-card);
+  padding: 0.85rem 1.1rem;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+@utility composer-pill {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.375rem;
+  border-radius: 1.75rem;
+  padding: 0.375rem;
+  background-color: rgb(255 255 255 / 0.82);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.85);
+  box-shadow: var(--shadow-raised);
+  transition: box-shadow 150ms;
+  &:focus-within {
+    box-shadow:
+      var(--shadow-raised),
+      0 0 0 3px rgb(11 16 32 / 0.12);
+  }
+}
+/* A card waiting for the member's OK (Approve / Edit / Not now): the same white card as a
+   reply, a touch wider, with pill buttons. */
+@utility approval-card {
+  width: 100%;
+  max-width: 36rem;
+  border-radius: 1.35rem;
+  background-color: rgb(255 255 255 / 0.96);
+  border: 1px solid rgb(255 255 255 / 0.9);
+  box-shadow: var(--shadow-raised);
+  padding: 1rem 1.1rem;
+}

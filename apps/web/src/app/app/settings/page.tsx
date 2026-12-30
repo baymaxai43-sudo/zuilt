@@ -1,5 +1,4 @@
 import type { Metadata, Route } from 'next';
-import Link from 'next/link';
 import type { Membership, WorkspaceMember } from '@zuilt/workspaces';
 import {
   assignableRoles,
@@ -18,7 +17,13 @@ import type { MemoryView, OutreachSettings } from '@zuilt/agent';
 import { SettingsTabs } from '@/components/app-shell';
 import { AssistantMemorySettings } from '@/components/assistant-memory';
 import { OutreachSettingsForm } from '@/components/outreach-settings';
-import { Alert, Card, PageHeader } from '@/components/ui';
+import {
+  Alert,
+  ButtonLink,
+  PageHeader,
+  SettingsRow,
+  SettingsSection,
+} from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
 
@@ -61,7 +66,7 @@ export default async function WorkspaceSettingsPage() {
   const leaveBlocked = leaveRefusal(active.role, ownerCount) !== null;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-7">
       <PageHeader
         eyebrow="Settings"
         title="Workspace settings"
@@ -74,121 +79,105 @@ export default async function WorkspaceSettingsPage() {
       />
       <SettingsTabs current="workspace" />
 
-      <Card>
-        <h2 id="emails" className="text-base font-semibold tracking-tight text-ink sm:text-lg">
-          Emails
-        </h2>
-        <p className="mb-4 mt-1 text-sm text-muted">
-          ZUILT writes a tailored email to each company it finds and sends it from your Gmail
-          (Settings → Integrations). These limits always apply.
-        </p>
-        {outreach ? (
-          <OutreachSettingsForm workspaceId={active.workspaceId} initial={outreach} />
-        ) : (
-          <Alert tone="info">Email settings could not be loaded right now.</Alert>
-        )}
-      </Card>
+      <SettingsSection
+        id="emails"
+        title="Emails"
+        description="ZUILT writes a tailored email to each company it finds and sends it from your Gmail (Settings → Integrations). These limits always apply."
+      >
+        <div className="px-4 py-4 sm:px-5">
+          {outreach ? (
+            <OutreachSettingsForm workspaceId={active.workspaceId} initial={outreach} />
+          ) : (
+            <Alert tone="info">Email settings could not be loaded right now.</Alert>
+          )}
+        </div>
+      </SettingsSection>
 
-      <Card>
-        <h2
-          id="assistant-memory"
-          className="text-base font-semibold tracking-tight text-ink sm:text-lg"
-        >
-          Assistant memory
-        </h2>
-        <p className="mb-4 mt-1 text-sm text-muted">
-          Preferences and facts you asked ZUILT to remember. Only you can see them; the assistant
-          uses them in every conversation in this workspace.
-        </p>
-        {memories ? (
-          <AssistantMemorySettings workspaceId={active.workspaceId} initial={memories} />
-        ) : (
-          <Alert tone="info">Your assistant memory could not be loaded right now.</Alert>
-        )}
-      </Card>
+      <SettingsSection
+        id="assistant-memory"
+        title="Assistant memory"
+        description="Preferences and facts you asked ZUILT to remember. Only you can see them; the assistant uses them in every conversation in this workspace."
+      >
+        <div className="px-4 py-4 sm:px-5">
+          {memories ? (
+            <AssistantMemorySettings workspaceId={active.workspaceId} initial={memories} />
+          ) : (
+            <Alert tone="info">Your assistant memory could not be loaded right now.</Alert>
+          )}
+        </div>
+      </SettingsSection>
 
-      <Card>
-        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">General</h2>
+      <SettingsSection title="General">
         {can.canEditSettings ? (
-          <div className="mt-4">
+          <SettingsRow stack>
             <RenameWorkspaceForm workspaceId={active.workspaceId} currentName={details.name} />
-          </div>
+          </SettingsRow>
         ) : (
-          <p className="mt-2 text-sm text-muted">
-            Only owners and admins can change workspace settings.
-          </p>
+          <SettingsRow label="Name" hint="Only owners and admins can change workspace settings.">
+            <span className="text-sm font-medium text-ink">{details.name}</span>
+          </SettingsRow>
         )}
-        <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
-          {!can.canEditSettings ? (
-            <div>
-              <dt className="text-muted">Name</dt>
-              <dd className="font-medium">{details.name}</dd>
-            </div>
-          ) : null}
-          <div>
-            <dt className="text-muted">Workspace ID</dt>
-            <dd className="break-all font-mono text-xs">{details.slug}</dd>
-          </div>
-          <div>
-            <dt className="text-muted">Created</dt>
-            <dd className="font-medium">{dateFormat.format(new Date(details.createdAt))}</dd>
-          </div>
-        </dl>
-      </Card>
+        <SettingsRow label="Workspace ID">
+          <span className="break-all font-mono text-xs text-muted">{details.slug}</span>
+        </SettingsRow>
+        <SettingsRow label="Created">
+          <span className="text-sm text-muted">
+            {dateFormat.format(new Date(details.createdAt))}
+          </span>
+        </SettingsRow>
+      </SettingsSection>
 
-      <Card>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
-              Integrations
-            </h2>
-            <p className="text-sm text-muted">
-              Connect your Gmail (send-only) so ZUILT can send the emails you approve.
-            </p>
-          </div>
-          <Link
+      <SettingsSection title="Integrations">
+        <SettingsRow
+          label="Gmail"
+          hint="Connect your Gmail (send-only) so ZUILT can send the emails you approve."
+        >
+          <ButtonLink
             href={'/app/settings/integrations' as Route}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-control border border-line-strong bg-white px-4 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-slate-50"
+            variant="secondary"
+            size="sm"
           >
             Manage integrations
-          </Link>
-        </div>
-      </Card>
+          </ButtonLink>
+        </SettingsRow>
+      </SettingsSection>
 
-      <Card>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">Members</h2>
-            <p className="text-sm text-muted">
-              {members.length} {members.length === 1 ? 'person' : 'people'} in this workspace.
-            </p>
-          </div>
+      <SettingsSection
+        title="Members"
+        description="Owners manage everything, including other owners. Admins rename the workspace, invite people and manage members and admins. Members use the workspace. A workspace always keeps at least one owner."
+      >
+        <SettingsRow
+          label={`${members.length} ${members.length === 1 ? 'person' : 'people'} in this workspace`}
+        >
           {can.canInvite ? (
-            <Link
-              href="/app/invite"
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-control bg-brand px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700"
-            >
+            <ButtonLink href="/app/invite" size="sm">
               Invite people
-            </Link>
+            </ButtonLink>
           ) : null}
-        </div>
-        <ul className="mt-4 divide-y divide-line">
-          {members.map((m) => {
-            const isSelf = m.userId === viewer.user.id;
-            const assignable =
-              isSelf && m.role === 'owner' && ownerCount <= 1
-                ? [] // the last owner cannot step down; transfer ownership instead
-                : assignableRoles(active.role, m.role);
-            const canRemove =
-              !isSelf &&
-              removalRefusal({ caller: active.role, target: m.role, isSelf, ownerCount }) === null;
-            return (
-              <li
-                key={m.userId}
-                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-              >
+        </SettingsRow>
+        {members.map((m) => {
+          const isSelf = m.userId === viewer.user.id;
+          const assignable =
+            isSelf && m.role === 'owner' && ownerCount <= 1
+              ? [] // the last owner cannot step down; transfer ownership instead
+              : assignableRoles(active.role, m.role);
+          const canRemove =
+            !isSelf &&
+            removalRefusal({ caller: active.role, target: m.role, isSelf, ownerCount }) === null;
+          return (
+            <div
+              key={m.userId}
+              className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-hidden
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-sm font-semibold text-white"
+                >
+                  {label(m).slice(0, 1).toUpperCase()}
+                </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
+                  <p className="truncate text-[15px] font-medium text-ink">
                     {label(m)}
                     {isSelf ? <span className="text-muted"> (you)</span> : null}
                   </p>
@@ -198,34 +187,26 @@ export default async function WorkspaceSettingsPage() {
                     {dateFormat.format(new Date(m.joinedAt))}
                   </p>
                 </div>
-                <MemberActions
-                  workspaceId={active.workspaceId}
-                  userId={m.userId}
-                  memberLabel={label(m)}
-                  currentRole={m.role}
-                  assignable={assignable}
-                  canRemove={canRemove}
-                />
-              </li>
-            );
-          })}
-        </ul>
-        <p className="mt-4 text-xs leading-relaxed text-muted">
-          Owners manage everything, including other owners. Admins rename the workspace, invite
-          people and manage members and admins. Members use the workspace. A workspace always keeps
-          at least one owner.
-        </p>
-      </Card>
+              </div>
+              <MemberActions
+                workspaceId={active.workspaceId}
+                userId={m.userId}
+                memberLabel={label(m)}
+                currentRole={m.role}
+                assignable={assignable}
+                canRemove={canRemove}
+              />
+            </div>
+          );
+        })}
+      </SettingsSection>
 
       {can.canTransferOwnership ? (
-        <Card>
-          <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
-            Transfer ownership
-          </h2>
-          <p className="mt-1 text-sm text-muted">
-            Make another member the owner. You become an admin.
-          </p>
-          <div className="mt-4">
+        <SettingsSection
+          title="Transfer ownership"
+          description="Make another member the owner. You become an admin."
+        >
+          <SettingsRow stack>
             {transferCandidates.length > 0 ? (
               <TransferOwnershipForm
                 workspaceId={active.workspaceId}
@@ -236,39 +217,39 @@ export default async function WorkspaceSettingsPage() {
                 Invite someone first: there is no other member to hand ownership to.
               </p>
             )}
-          </div>
-        </Card>
+          </SettingsRow>
+        </SettingsSection>
       ) : null}
 
-      <Card>
-        <h2 className="text-base font-semibold tracking-tight text-ink sm:text-lg">
-          Leave workspace
-        </h2>
+      <SettingsSection title="Leave workspace">
         {leaveBlocked ? (
-          <Alert tone="info">
-            You are the only owner, so you cannot leave yet. Transfer ownership or make another
-            member an owner first{can.canDeleteWorkspace ? ', or delete the workspace' : ''}.
-          </Alert>
-        ) : (
-          <>
-            <p className="mb-4 mt-1 text-sm text-muted">
-              You lose access to everything in {active.name} straight away.
-            </p>
-            <LeaveWorkspaceButton workspaceId={active.workspaceId} workspaceName={active.name} />
-          </>
-        )}
-
-        {can.canDeleteWorkspace ? (
-          <div className="mt-8 border-t border-line pt-6">
-            <h2 className="text-lg font-semibold text-red-700">Delete workspace</h2>
-            <p className="mb-4 mt-1 text-sm text-muted">
-              Permanently deletes {active.name}, its memberships and open invitations for everyone.
-              This cannot be undone.
-            </p>
-            <DeleteWorkspaceForm workspaceId={active.workspaceId} workspaceName={details.name} />
+          <div className="px-4 py-4 sm:px-5">
+            <Alert tone="info">
+              You are the only owner, so you cannot leave yet. Transfer ownership or make another
+              member an owner first{can.canDeleteWorkspace ? ', or delete the workspace' : ''}.
+            </Alert>
           </div>
-        ) : null}
-      </Card>
+        ) : (
+          <SettingsRow
+            label={`Leave ${active.name}`}
+            hint="You lose access to everything in it straight away."
+          >
+            <LeaveWorkspaceButton workspaceId={active.workspaceId} workspaceName={active.name} />
+          </SettingsRow>
+        )}
+      </SettingsSection>
+
+      {can.canDeleteWorkspace ? (
+        <SettingsSection
+          title="Delete workspace"
+          tone="danger"
+          description={`Permanently deletes ${active.name}, its memberships and open invitations for everyone. This cannot be undone.`}
+        >
+          <SettingsRow stack>
+            <DeleteWorkspaceForm workspaceId={active.workspaceId} workspaceName={details.name} />
+          </SettingsRow>
+        </SettingsSection>
+      ) : null}
     </div>
   );
 }

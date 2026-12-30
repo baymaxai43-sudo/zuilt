@@ -101,7 +101,7 @@ function UserBubble({ children }: { children: ReactNode }) {
   return (
     <div className="flex justify-end">
       <p className="sr-only">You said:</p>
-      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-slate-100 px-4 py-2.5 text-[15px] leading-relaxed text-ink">
+      <div className="glass max-w-[85%] whitespace-pre-wrap break-words rounded-[1.35rem] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed text-ink">
         {children}
       </div>
     </div>
@@ -111,7 +111,11 @@ function UserBubble({ children }: { children: ReactNode }) {
 /** One quiet line while a reply is being prepared. */
 export function StatusLine({ text }: { text: string }) {
   return (
-    <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-muted">
+    <p
+      role="status"
+      aria-live="polite"
+      className="flex w-fit items-center gap-2 rounded-full bg-white/70 px-3 py-1.5 text-sm text-muted"
+    >
       <Spinner className="h-3.5 w-3.5" />
       {text}
     </p>
@@ -120,10 +124,10 @@ export function StatusLine({ text }: { text: string }) {
 
 function AssistantText({ m }: { m: MessageView }) {
   if (m.kind === 'notice') {
-    return <p className="text-sm text-muted">{m.content}</p>;
+    return <p className="px-1 text-sm text-muted">{m.content}</p>;
   }
   return (
-    <div className="text-[15px] leading-relaxed text-ink">
+    <div className="reply-card">
       <ChatMarkdown content={m.content} />
       {m.payload.stopped === true ? <p className="mt-1 text-xs text-subtle">Stopped</p> : null}
     </div>
@@ -188,14 +192,15 @@ export function Composer({
         }}
       >
         {above}
-        <div className="rounded-2xl border border-line-strong bg-white p-2 focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-brand/20">
+        <div className="composer-pill">
+          {onAttach ? <AttachButton onFile={onAttach} disabled={sending || disabled} /> : null}
           <label htmlFor="agent-message" className="sr-only">
             Message ZUILT
           </label>
           <textarea
             id="agent-message"
             ref={ref}
-            rows={2}
+            rows={1}
             value={value}
             maxLength={MESSAGE_MAX_CHARS}
             disabled={disabled}
@@ -212,37 +217,34 @@ export function Composer({
                 if (canSend) onSend();
               }
             }}
-            className="block max-h-[240px] min-h-12 w-full resize-none border-0 bg-transparent px-2 py-1.5 text-[15px] leading-6 text-ink outline-none placeholder:text-subtle disabled:cursor-not-allowed"
+            className="block max-h-[240px] min-h-10 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-2 text-[15px] leading-6 text-ink outline-none placeholder:text-muted disabled:cursor-not-allowed"
           />
-          <div className="flex items-center gap-2">
-            {onAttach ? <AttachButton onFile={onAttach} disabled={sending || disabled} /> : null}
-            <span className="ml-auto text-[11px] text-subtle">
-              {nearLimit
-                ? `${value.length.toLocaleString('en-US')} / ${MESSAGE_MAX_CHARS.toLocaleString('en-US')}`
-                : null}
+          {nearLimit ? (
+            <span className="mb-2.5 shrink-0 text-[11px] text-muted">
+              {`${value.length.toLocaleString('en-US')} / ${MESSAGE_MAX_CHARS.toLocaleString('en-US')}`}
             </span>
-            {sending && onStop ? (
-              <button
-                type="button"
-                onClick={onStop}
-                aria-label="Stop the reply"
-                title="Stop"
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
-              >
-                <Icon name="stop" className="h-4 w-4" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!canSend}
-                aria-label="Send message"
-                title="Send (Enter)"
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-              >
-                <Icon name="arrow-up" className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+          ) : null}
+          {sending && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="Stop the reply"
+              title="Stop"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-white shadow-[0_6px_16px_-6px_rgb(11_16_32/0.6)] hover:bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 focus-visible:ring-offset-2"
+            >
+              <Icon name="stop" className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label="Send message"
+              title="Send (Enter)"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-white shadow-[0_6px_16px_-6px_rgb(11_16_32/0.6)] hover:bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-ink/25 disabled:shadow-none"
+            >
+              <Icon name="arrow-up" className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </form>
     </div>
@@ -273,7 +275,7 @@ function AttachButton({ onFile, disabled }: { onFile: (file: File) => void; disa
         onClick={() => input.current?.click()}
         aria-label="Attach your CV (PDF or Word)"
         title="Attach your CV (PDF or Word)"
-        className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-slate-100 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-50"
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/70 text-ink ring-1 ring-black/5 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Icon name="paperclip" className="h-5 w-5" />
       </button>
@@ -310,7 +312,7 @@ function useFileDrop(onFile: (file: File) => void, enabled: boolean) {
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p role="alert" className="mb-2 px-1 text-sm text-red-700">
+    <p role="alert" className="mb-2 rounded-2xl bg-white/85 px-3 py-2 text-sm text-red-700 shadow-card">
       {children}
     </p>
   );
@@ -333,7 +335,7 @@ function EmptyState({ onPick, disabled }: { onPick: (p: string) => void; disable
               type="button"
               disabled={disabled}
               onClick={() => onPick(p.prompt)}
-              className="h-full w-full rounded-xl border border-line px-4 py-3 text-left hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-60"
+              className="glass h-full w-full rounded-[1.25rem] px-4 py-3 text-left transition hover:bg-white/85 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <span className="block text-sm font-medium text-ink">{p.title}</span>
               <span className="mt-0.5 block text-xs text-muted">{p.prompt}</span>
@@ -479,13 +481,13 @@ function ChatColumn({
     <div
       className={
         drop?.over
-          ? 'relative flex min-h-0 flex-1 flex-col bg-slate-50 outline-2 -outline-offset-8 outline-dashed outline-slate-300'
+          ? 'relative flex min-h-0 flex-1 flex-col bg-white/30 outline-2 -outline-offset-8 outline-dashed outline-ink/25'
           : 'relative flex min-h-0 flex-1 flex-col'
       }
       {...drop?.handlers}
     >
       {drop?.over ? (
-        <p className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm font-medium text-ink">
+        <p className="pointer-events-none absolute inset-x-0 top-6 z-10 mx-auto w-fit rounded-full bg-white/90 px-4 py-1.5 text-center text-sm font-medium text-ink shadow-card">
           Drop your CV to attach it
         </p>
       ) : null}
@@ -650,7 +652,7 @@ export function AgentChat({
       scroll={scroll}
       composer={
         readOnly ? (
-          <p className="px-4 pb-5 text-center text-sm text-muted">
+          <p className="mx-auto mb-5 w-fit rounded-full bg-white/75 px-4 py-2 text-center text-sm text-muted">
             This chat’s campaign is archived, so it is read-only.
           </p>
         ) : (
@@ -742,7 +744,7 @@ function LiveTurn({ live, workspaceId }: { live: LiveReply; workspaceId: string 
       </li>
       <li className="flex flex-col gap-3" aria-busy={!live.done}>
         {live.text ? (
-          <div className="text-[15px] leading-relaxed text-ink">
+          <div className="reply-card">
             <ChatMarkdown content={live.text} />
           </div>
         ) : live.status ? (

@@ -121,6 +121,77 @@ export function CardHeader({
   );
 }
 
+/**
+ * Hark-style settings group: a small title (and one line) above one rounded frosted group
+ * whose rows are split by hairlines. Rows are `SettingsRow`s or any element.
+ */
+export function SettingsSection({
+  title,
+  description,
+  id,
+  tone = 'default',
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  id?: string;
+  tone?: 'default' | 'danger';
+  children: ReactNode;
+}) {
+  return (
+    <section aria-labelledby={id ? `${id}-title` : undefined} className="flex flex-col gap-2">
+      <div className="px-1 sm:px-2">
+        <h2
+          id={id ? `${id}-title` : undefined}
+          className={cx(
+            'scroll-mt-20 text-[13px] font-semibold uppercase tracking-[0.1em]',
+            tone === 'danger' ? 'text-red-700' : 'text-muted',
+          )}
+        >
+          <span id={id}>{title}</span>
+        </h2>
+        {description ? (
+          <p className="mt-1 text-sm leading-relaxed text-muted">{description}</p>
+        ) : null}
+      </div>
+      <div className="settings-group">{children}</div>
+    </section>
+  );
+}
+
+/** One row of a SettingsSection: a label (and hint) on the left, a control on the right. */
+export function SettingsRow({
+  label,
+  hint,
+  children,
+  stack = false,
+}: {
+  label?: ReactNode;
+  hint?: ReactNode;
+  children?: ReactNode;
+  /** Put the control under the label instead of beside it. */
+  stack?: boolean;
+}) {
+  return (
+    <div
+      className={cx(
+        'flex gap-3 px-4 py-3.5 sm:px-5 sm:py-4',
+        stack ? 'flex-col' : 'flex-col sm:flex-row sm:items-center sm:justify-between',
+      )}
+    >
+      {label || hint ? (
+        <div className="min-w-0">
+          {label ? <p className="text-[15px] font-medium text-ink">{label}</p> : null}
+          {hint ? <p className="mt-0.5 text-sm leading-relaxed text-muted">{hint}</p> : null}
+        </div>
+      ) : null}
+      {children ? (
+        <div className={cx('min-w-0', stack ? '' : 'sm:shrink-0')}>{children}</div>
+      ) : null}
+    </div>
+  );
+}
+
 /** Centered single-column shell for onboarding and other focused flows. */
 export function PageShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (

@@ -157,7 +157,7 @@ export function EmailDraftCard({
 
   if (state === 'loading') {
     return (
-      <p className="flex items-center gap-2 text-sm text-muted">
+      <p className="flex w-fit items-center gap-2 rounded-full bg-white/70 px-3 py-1.5 text-sm text-muted">
         <Spinner className="h-3.5 w-3.5" /> Loading the email to {item.to}…
       </p>
     );
@@ -167,7 +167,10 @@ export function EmailDraftCard({
       <p
         data-email-card
         data-status={state}
-        className={cx('text-sm', state === 'unavailable' ? 'text-red-700' : 'text-muted')}
+        className={cx(
+          'w-fit max-w-full rounded-full bg-white/70 px-3 py-1.5 text-sm',
+          state === 'unavailable' ? 'text-red-700' : 'text-muted',
+        )}
       >
         {draftCardLine(state, item)}
       </p>
@@ -178,10 +181,13 @@ export function EmailDraftCard({
     <div
       data-email-card
       data-status="pending"
-      className="rounded-xl border border-line bg-white p-4"
+      className="approval-card"
     >
-      <p className="text-xs font-medium uppercase tracking-wide text-subtle">Email for approval</p>
-      <p className="mt-1 text-sm font-semibold text-ink">
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        Email for approval
+      </p>
+      <p className="mt-1 break-words text-[15px] font-semibold text-ink">
         {item.company ?? item.title} <span className="font-normal text-muted">· {item.to}</span>
       </p>
       {editing ? (
@@ -190,10 +196,10 @@ export function EmailDraftCard({
           value={edit}
           onChange={(e) => setEdit(e.target.value)}
           rows={10}
-          className="mt-3 w-full rounded-2xl border border-white/70 bg-white/80 p-3 text-sm leading-relaxed text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+          className="mt-3 w-full rounded-2xl border border-black/10 bg-white p-3 text-sm leading-relaxed text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
         />
       ) : (
-        <div className="mt-3 max-h-64 overflow-auto rounded-2xl bg-white/70 p-3 text-sm leading-relaxed text-ink">
+        <div className="mt-3 max-h-64 overflow-auto rounded-2xl bg-slate-50 p-3.5 text-sm leading-relaxed text-ink ring-1 ring-black/5">
           {subject ? <p className="mb-2 font-medium">Subject: {subject}</p> : null}
           <p className="whitespace-pre-wrap break-words">{body}</p>
         </div>
@@ -203,7 +209,7 @@ export function EmailDraftCard({
           {error}
         </p>
       ) : null}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         {editing ? (
           <>
             <Button size="sm" disabled={busy !== null || !edit.trim()} onClick={saveAndApprove}>

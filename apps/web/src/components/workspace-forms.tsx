@@ -129,7 +129,7 @@ export function InviteForm({ workspaceId }: { workspaceId: string }) {
               readOnly
               aria-label="Invitation link"
               value={created.url}
-              className="min-w-0 flex-1 rounded-md border border-emerald-300 bg-white px-2 py-1 font-mono text-xs text-ink"
+              className="min-w-0 flex-1 rounded-full border border-emerald-300 bg-white px-3 py-1 font-mono text-xs text-ink"
               onFocus={(e) => e.currentTarget.select()}
             />
             <Button
@@ -170,7 +170,7 @@ export function InviteForm({ workspaceId }: { workspaceId: string }) {
             id="role"
             name="role"
             defaultValue="member"
-            className="rounded-control border border-line-strong bg-white px-3.5 py-2.5 text-base text-ink shadow-[0_1px_2px_rgb(15_23_42/0.04)] outline-none transition placeholder:text-subtle hover:border-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15"
+            className="rounded-control border border-white/80 bg-white/80 px-3.5 py-2.5 text-base text-ink outline-none transition hover:border-slate-300 focus:border-ink/40 focus:ring-4 focus:ring-ink/10"
           >
             <option value="member">Member</option>
             <option value="admin">Admin (can invite others)</option>

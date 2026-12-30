@@ -81,7 +81,7 @@ export function AppShell({
         New chat
       </Link>
       <nav aria-label="Recent chats" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-        <p className="px-3 pb-1 pt-2 text-xs font-semibold text-subtle">Recent chats</p>
+        <p className="px-3.5 pb-1 pt-2 text-xs font-semibold text-muted">Recent chats</p>
         <RecentChatList
           chats={chats}
           currentId={currentChat}

@@ -111,17 +111,24 @@ export function ActionCard({
       <p
         data-action-card
         data-status={a.status}
-        className={cx('text-sm', a.status === 'failed' ? 'text-red-700' : 'text-muted')}
+        className={cx(
+          'w-fit max-w-full rounded-2xl bg-white/70 px-3 py-1.5 text-sm',
+          a.status === 'failed' ? 'text-red-700' : 'text-muted',
+        )}
       >
         {actionLine(a)}
       </p>
     );
   }
   return (
-    <div data-action-card data-status={a.status} className="rounded-xl border border-line p-3">
-      <p className="text-sm font-medium text-ink">{a.summary}</p>
+    <div data-action-card data-status={a.status} className="approval-card">
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        Needs your OK
+      </p>
+      <p className="mt-1 break-words text-[15px] font-semibold text-ink">{a.summary}</p>
       {a.details.length > 0 ? (
-        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-muted">
+        <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-muted">
           {a.details.map((d, i) => (
             <li key={`${i}-${d}`}>{d}</li>
           ))}
@@ -132,7 +139,7 @@ export function ActionCard({
           {error}
         </p>
       ) : null}
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy !== null} onClick={() => act('confirm')}>
           {busy === 'confirm' ? <Spinner className="h-3.5 w-3.5" /> : null}
           {busy === 'confirm' ? 'Working…' : 'Confirm'}

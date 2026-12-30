@@ -22,7 +22,7 @@ export default async function WorkspaceStep() {
 
   return (
     <PageShell>
-      <div className="flex items-center justify-between">
+      <div className="glass flex items-center justify-between rounded-full py-1.5 pl-3 pr-1.5">
         <Brand />
         <SignOutButton />
       </div>
@@ -38,10 +38,13 @@ export default async function WorkspaceStep() {
 
       {invitations.length > 0 ? (
         <Card>
-          <h2 className="mb-4 text-lg font-semibold">Invitations for {viewer.user.email}</h2>
+          <h2 className="mb-4 text-lg font-semibold text-ink">Invitations for {viewer.user.email}</h2>
           <ul className="flex flex-col gap-4">
             {invitations.map((inv) => (
-              <li key={inv.id} className="flex flex-col gap-3 rounded-xl border border-line p-4">
+              <li
+                key={inv.id}
+                className="flex flex-col gap-3 rounded-2xl bg-white/80 p-4 ring-1 ring-black/5"
+              >
                 <div>
                   <p className="font-semibold">{inv.workspaceName}</p>
                   <p className="text-sm text-muted">
@@ -62,7 +65,7 @@ export default async function WorkspaceStep() {
       ) : null}
 
       <Card>
-        <h2 className="mb-4 text-lg font-semibold">Create a workspace</h2>
+        <h2 className="mb-4 text-lg font-semibold text-ink">Create a workspace</h2>
         <CreateWorkspaceForm />
       </Card>
     </PageShell>

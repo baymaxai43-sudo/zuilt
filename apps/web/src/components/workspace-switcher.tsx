@@ -100,7 +100,7 @@ export function WorkspaceSwitcher({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-3 rounded-xl border border-line bg-white px-3 py-2.5 text-left shadow-card transition hover:border-line-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+        className="flex w-full items-center gap-3 rounded-2xl bg-white/75 px-3 py-2.5 text-left ring-1 ring-white/80 transition hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
       >
         <WorkspaceMark name={active.name} />
         <span className="min-w-0 flex-1">
@@ -127,7 +127,7 @@ export function WorkspaceSwitcher({
         <div
           ref={panelRef}
           id={panelId}
-          className="absolute left-0 right-0 z-40 mt-2 overflow-hidden rounded-xl border border-line bg-white shadow-raised"
+          className="glass-strong absolute left-0 right-0 z-40 mt-2 overflow-hidden rounded-2xl"
         >
           <p className="px-3 pb-1 pt-3 text-xs font-medium uppercase tracking-wide text-muted">
             Your workspaces
@@ -142,7 +142,7 @@ export function WorkspaceSwitcher({
                     aria-current={isActive ? 'true' : undefined}
                     disabled={pendingId !== null}
                     onClick={() => switchTo(w.workspaceId)}
-                    className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50 focus:bg-slate-50 focus:outline-none disabled:opacity-60"
+                    className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-white/80 focus:bg-white/80 focus:outline-none disabled:opacity-60"
                   >
                     <WorkspaceMark name={w.name} small />
                     <span className="min-w-0 flex-1">
@@ -173,14 +173,14 @@ export function WorkspaceSwitcher({
               {error}
             </p>
           ) : null}
-          <div className="border-t border-line py-1">
+          <div className="border-t border-black/5 py-1">
             <Link
               href={'/app/workspaces/new' as Route}
               onClick={() => {
                 setOpen(false);
                 onNavigate?.();
               }}
-              className="block px-3 py-2 text-sm font-medium text-ink hover:bg-slate-50 focus:bg-slate-50 focus:outline-none"
+              className="block px-3 py-2 text-sm font-medium text-ink hover:bg-white/80 focus:bg-white/80 focus:outline-none"
             >
               + Create workspace
             </Link>
@@ -191,7 +191,7 @@ export function WorkspaceSwitcher({
                   setOpen(false);
                   onNavigate?.();
                 }}
-                className="block px-3 py-2 text-sm font-medium text-ink hover:bg-slate-50 focus:bg-slate-50 focus:outline-none"
+                className="block px-3 py-2 text-sm font-medium text-ink hover:bg-white/80 focus:bg-white/80 focus:outline-none"
               >
                 Workspace settings
               </Link>
@@ -208,7 +208,7 @@ function WorkspaceMark({ name, small = false }: { name: string; small?: boolean 
   return (
     <span
       aria-hidden
-      className={`flex shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-violet-600 font-semibold text-white ${
+      className={`flex shrink-0 items-center justify-center rounded-lg bg-ink font-semibold text-white ${
         small ? 'h-7 w-7 text-xs' : 'h-9 w-9 text-sm'
       }`}
     >

@@ -59,7 +59,7 @@ export function LoginForm({ next }: { next: string }) {
       <p className="text-center text-sm text-muted">
         New to ZUILT?{' '}
         <Link
-          className="font-semibold text-brand"
+          className="font-semibold text-ink underline underline-offset-4"
           href={`/register?next=${encodeURIComponent(next)}` as Route}
         >
           Create an account
@@ -156,7 +156,7 @@ export function RegisterForm({ next, email }: { next: string; email?: string | u
       <p className="text-center text-sm text-muted">
         Already have an account?{' '}
         <Link
-          className="font-semibold text-brand"
+          className="font-semibold text-ink underline underline-offset-4"
           href={`/login?next=${encodeURIComponent(next)}` as Route}
         >
           Sign in

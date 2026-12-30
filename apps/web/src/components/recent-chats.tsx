@@ -158,12 +158,12 @@ function ChatRow({
             maxLength={120}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && setRenaming(false)}
-            className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2 py-1.5 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            className="min-w-0 flex-1 rounded-full border border-black/10 bg-white px-3 py-1.5 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
           />
           <button
             type="submit"
             disabled={busy}
-            className="rounded-lg px-2 py-1.5 text-xs font-medium text-ink hover:bg-slate-100"
+            className="rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-black"
           >
             Save
           </button>
@@ -180,8 +180,10 @@ function ChatRow({
         onClick={onNavigate}
         aria-current={current ? 'page' : undefined}
         className={cx(
-          'flex items-center gap-2 rounded-lg py-2 pl-3 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-          current ? 'bg-slate-100 font-medium text-ink' : 'text-slate-600 hover:bg-slate-50',
+          'flex items-center gap-2 rounded-full py-2 pl-3.5 pr-9 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ink/30',
+          current
+            ? 'bg-white/90 font-medium text-ink shadow-[0_1px_2px_rgb(15_23_42/0.06)]'
+            : 'text-slate-700 hover:bg-white/60',
         )}
       >
         <span className="min-w-0 flex-1 truncate">{chat.title ?? 'New chat'}</span>
@@ -203,7 +205,7 @@ function ChatRow({
         aria-expanded={menu}
         onClick={() => setMenu((m) => !m)}
         className={cx(
-          'absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 outline-none hover:bg-slate-200 hover:text-ink focus-visible:ring-2 focus-visible:ring-brand/40',
+          'absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-500 outline-none hover:bg-white hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/30',
           menu || current
             ? 'opacity-100'
             : 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100',
@@ -214,7 +216,7 @@ function ChatRow({
       {menu ? (
         <div
           role="menu"
-          className="absolute right-1 top-full z-50 mt-1 w-40 rounded-xl border border-line bg-white p-1 shadow-lg"
+          className="glass-strong absolute right-1 top-full z-50 mt-1 w-40 rounded-2xl p-1"
         >
           <button
             type="button"
@@ -224,7 +226,7 @@ function ChatRow({
               setTitle(chat.title ?? '');
               setRenaming(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-ink hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm text-ink hover:bg-white"
           >
             <Icon name="pencil" className="h-4 w-4" />
             Rename
@@ -236,7 +238,7 @@ function ChatRow({
               setMenu(false);
               setConfirmDelete(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-700 hover:bg-red-50"
+            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm text-red-700 hover:bg-red-50"
           >
             <Icon name="trash" className="h-4 w-4" />
             Delete
@@ -244,7 +246,7 @@ function ChatRow({
         </div>
       ) : null}
       {confirmDelete ? (
-        <div className="mx-1 mb-1 rounded-xl border border-line bg-white p-2.5 text-xs text-slate-700 shadow-card">
+        <div className="mx-1 mb-1 mt-1 rounded-2xl bg-white/95 p-3 text-xs text-slate-700 shadow-card">
           <p>
             Delete this chat?
             {chat.campaign?.status === 'active' ? ' Its search is paused and kept.' : ''}
@@ -255,14 +257,14 @@ function ChatRow({
               type="button"
               disabled={busy}
               onClick={() => void remove()}
-              className="rounded-lg bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700"
+              className="rounded-full bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700"
             >
               Delete
             </button>
             <button
               type="button"
               onClick={() => setConfirmDelete(false)}
-              className="rounded-lg px-2.5 py-1 font-medium text-ink hover:bg-slate-100"
+              className="rounded-full bg-white px-3 py-1 font-semibold text-ink ring-1 ring-black/10 hover:bg-slate-50"
             >
               Cancel
             </button>
@@ -285,10 +287,10 @@ export function RecentChatList({
   onNavigate?: () => void;
 }) {
   if (chats === null) {
-    return <p className="px-3 py-2 text-xs text-subtle">Loading chats…</p>;
+    return <p className="px-3.5 py-2 text-xs text-muted">Loading chats…</p>;
   }
   if (chats.length === 0) {
-    return <p className="px-3 py-2 text-xs text-subtle">No chats yet.</p>;
+    return <p className="px-3.5 py-2 text-xs text-muted">No chats yet.</p>;
   }
   return (
     <ul className="flex flex-col gap-0.5" aria-label="Recent chats">

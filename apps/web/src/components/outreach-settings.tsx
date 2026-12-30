@@ -68,7 +68,7 @@ export function OutreachSettingsForm({
         busy={switching}
         onChange={(on) => void setManual(on)}
       />
-      <ul className="flex flex-col gap-1 text-sm text-slate-700">
+      <ul className="flex flex-col gap-1.5 border-t border-black/5 pt-4 text-sm text-slate-700">
         {EMAIL_GUARDRAILS.map((g) => (
           <li key={g} className="flex gap-2">
             <span aria-hidden className="text-emerald-600">
@@ -90,7 +90,7 @@ export function OutreachSettingsForm({
               max={100}
               value={cap}
               onChange={(e) => setCap(e.target.value)}
-              className="w-28 rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              className="w-28 rounded-full border border-black/10 bg-white px-3.5 py-2 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
             />
           </label>
           <Button type="submit" disabled={busy}>
@@ -142,7 +142,7 @@ export function ManualApprovalSwitch({
         <p className="text-sm font-semibold text-ink">{copy.title}</p>
         <p className="mt-0.5 text-sm text-muted">{copy.description}</p>
         {canEdit ? null : (
-          <p className="mt-1 text-xs text-subtle">Only owners and admins can change this.</p>
+          <p className="mt-1 text-xs text-muted">Only owners and admins can change this.</p>
         )}
       </div>
       <button

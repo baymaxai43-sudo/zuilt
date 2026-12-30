@@ -74,7 +74,7 @@ export function AssistantMemorySettings({
           here.
         </p>
       ) : (
-        <ul className="divide-y divide-line rounded-xl border border-line" aria-label="Memories">
+        <ul className="divide-y divide-black/5 rounded-2xl bg-white/80 ring-1 ring-black/5" aria-label="Memories">
           {memories.map((m) => (
             <li key={m.id} className="flex flex-wrap items-start gap-3 px-4 py-3 text-sm">
               <Badge tone={m.kind === 'constraint' ? 'warning' : 'neutral'}>
@@ -105,7 +105,7 @@ export function AssistantMemorySettings({
             id="memory-kind"
             name="kind"
             defaultValue="preference"
-            className="h-10 rounded-control border border-line-strong bg-white px-3 text-sm"
+            className="h-10 rounded-full border border-black/10 bg-white px-3.5 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
           >
             {MEMORY_KINDS.map((k: MemoryKind) => (
               <option key={k} value={k}>
@@ -124,7 +124,7 @@ export function AssistantMemorySettings({
             required
             maxLength={MEMORY_BODY_MAX}
             placeholder="e.g. I won’t relocate outside Lagos"
-            className="h-10 rounded-control border border-line-strong bg-white px-3 text-sm"
+            className="h-10 rounded-full border border-black/10 bg-white px-3.5 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
           />
         </div>
         <Button type="submit" disabled={busy}>
