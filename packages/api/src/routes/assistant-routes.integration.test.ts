@@ -149,9 +149,14 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     const w = { workspaceId: ws };
     const conv = await owner.browser.call(routes.createConversation, { params: w, body: {} });
     const c = { ...w, conversationId: conv.body.data.conversation.id as string };
+    const note = await owner.browser.call(routes.addAgentMemory, {
+      params: w,
+      body: { body: 'Old note to forget' },
+    });
+    const memoryId = note.body.data.memory.id as string;
     ai = new TestOnlyScriptedAiProvider((req) =>
       req.messages.at(-1)?.role === 'tool'
-        ? { text: 'I can create it — confirm below.' }
+        ? { text: 'Set up your search; confirm forgetting the note below.' }
         : {
             text: 'Checking. ',
             toolCalls: [
@@ -173,6 +178,7 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
                   instructions: 'Prefer startups.',
                 },
               },
+              { name: 'forget_memory', args: { memoryId } },
             ],
           },
     );
@@ -191,34 +197,39 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     // A status line comes right after start, before any model text.
     expect(names[1]).toBe('status');
     expect(res.events[1]!.data).toMatchObject({ text: 'Reading your profile…' });
-    const action = res.events.find((e) => e.event === 'action')!.data.action as {
-      id: string;
-      status: string;
-    };
-    expect(action.status).toBe('proposed');
+    const [created, action] = res.events
+      .filter((e) => e.event === 'action')
+      .map((e) => e.data.action as { id: string; status: string; tool: string });
+    // Campaign = chat: the chat's search is set up at once; other changes wait for a confirm.
+    expect(created).toMatchObject({ tool: 'create_campaign', status: 'succeeded' });
+    expect(action!.status).toBe('proposed');
     expect(res.events.at(-1)!.data).toMatchObject({ outcome: { status: 'replied' } });
 
     const detail = await owner.browser.call(routes.getConversation, { params: c });
-    expect(detail.body.data.actions).toMatchObject([{ id: action.id, status: 'proposed' }]);
+    expect(detail.body.data.actions).toMatchObject([
+      { id: created!.id, status: 'succeeded' },
+      { id: action!.id, status: 'proposed' },
+    ]);
+    expect(detail.body.data.conversation.campaign).toMatchObject({ name: 'Data roles' });
     expect(detail.body.data.running).toBe(false);
 
     // Only the member who owns it can confirm; it runs once.
     expect(
       (
         await member.browser.call(routes.confirmAgentAction, {
-          params: { ...w, actionId: action.id },
+          params: { ...w, actionId: action!.id },
           body: {},
         })
       ).status,
     ).toBe(404);
     const confirmed = await owner.browser.call(routes.confirmAgentAction, {
-      params: { ...w, actionId: action.id },
+      params: { ...w, actionId: action!.id },
       body: {},
     });
     expect(confirmed.status).toBe(200);
     expect(confirmed.body.data.action).toMatchObject({ status: 'succeeded' });
     const again = await owner.browser.call(routes.confirmAgentAction, {
-      params: { ...w, actionId: action.id },
+      params: { ...w, actionId: action!.id },
       body: {},
     });
     expect(again.status).toBe(409);
@@ -231,6 +242,10 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
       { id: string; type: string; payload: never; attempt: number; lease_token: string }[]
     >`select * from private.claim_background_jobs('test-worker', 20, 60)`;
     for (const job of jobs) {
+      if (job.type !== 'agent.specialist') {
+        await db.sql`select private.complete_background_job(${job.id}, ${job.lease_token})`;
+        continue;
+      }
       await handler.handle(
         {
           id: job.id,
@@ -246,11 +261,14 @@ describe.skipIf(!baseUrl)('assistant routes (TEST_DATABASE_URL)', () => {
     const afterJobs = await owner.browser.call(routes.getConversation, { params: c });
     expect(afterJobs.status).toBe(200);
     expect(afterJobs.body.data.messages.at(-1)).toMatchObject({ kind: 'notice' });
-    expect(reloaded.body.data.actions).toMatchObject([{ id: action.id, status: 'succeeded' }]);
+    expect(reloaded.body.data.actions).toMatchObject([
+      { id: created!.id, status: 'succeeded' },
+      { id: action!.id, status: 'succeeded' },
+    ]);
     expect(
       (
         await owner.browser.call(routes.cancelAgentAction, {
-          params: { ...w, actionId: action.id },
+          params: { ...w, actionId: action!.id },
           body: {},
         })
       ).status,

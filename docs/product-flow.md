@@ -10,8 +10,9 @@ pages' jobs went.
 **Sidebar** (left on desktop, a drawer from the ☰ button on phones and tablets):
 
 - **New chat** — an empty chat.
-- **Recent chats** — the member's own chats, newest first. A green dot marks a chat whose reply is
-  being written right now. Tap one to reopen it.
+- **Recent chats** — the member's own chats, newest first. Each chat is one search (campaign = chat).
+  A green dot means its search is running (or a reply is being written), a grey dot means it is
+  paused. Tap one to reopen it; the ⋯ menu renames or deletes it (deleting pauses its search).
 - **Settings** — workspace settings (name, members, assistant memory) and **Integrations** (Gmail).
 - **Billing** — plan status (early access: nothing is charged).
 - Workspace switcher, the signed-in email and Sign out.
@@ -56,17 +57,29 @@ chat shows "Still writing the reply…" and the reply appears when it is saved. 
 **If a chat cannot be read** in time on the server, the page still opens and the browser loads it,
 with a "Try again" button — never an error page.
 
+## One chat = one search (phase 3)
+
+1. The member says what they want: "find me remote React jobs".
+2. The assistant sets up that chat's search straight away (no confirm card) and says so in a line:
+   "Set up the search “Remote React roles”: React Developer (remote). I'm searching now and will
+   report back here." Where to search: what they said wins, otherwise their CV's city; if neither is
+   known it asks once.
+3. When the search finishes, a short report appears in the same chat ("Found 4 new openings. Best
+   matches: …").
+4. Tweaks go in the same chat ("only fintech", "Abuja instead", "search again", "pause", "resume").
+   A different search is a new chat.
+
 ## Removed pages and where their jobs went
 
-| Old page                       | Old URL now goes to          | Where the job happens now                                                |
-| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------ |
-| Overview                       | `/app/agent`                 | The chat is the home page.                                               |
-| CV Library (and Profile)       | `/app/agent`                 | In the chat: attach a CV with the paperclip or drop it on the chat.      |
-| Campaigns (list, new, detail)  | `/app/agent`                 | Say what you want in a chat; the assistant creates/updates the campaign. |
-| Opportunities                  | `/app/agent`                 | Ask in the chat ("find …"); results are reported in the chat.            |
-| Applications (list, detail)    | `/app/agent`                 | Drafts and approvals are handled through the chat.                       |
-| Activity                       | `/app/agent`                 | Background work reports in the chat; there is no separate feed.          |
-| Integrations (nav placeholder) | `/app/settings/integrations` | Settings → Integrations (Gmail).                                         |
+| Old page                       | Old URL now goes to          | Where the job happens now                                            |
+| ------------------------------ | ---------------------------- | -------------------------------------------------------------------- |
+| Overview                       | `/app/agent`                 | The chat is the home page.                                           |
+| CV Library (and Profile)       | `/app/agent`                 | In the chat: attach a CV with the paperclip or drop it on the chat.  |
+| Campaigns (list, new, detail)  | `/app/agent`                 | Say what you want in a chat; that chat's campaign is set up at once. |
+| Opportunities                  | `/app/agent`                 | Ask in the chat ("find …"); results are reported in the chat.        |
+| Applications (list, detail)    | `/app/agent`                 | Drafts and approvals are handled through the chat.                   |
+| Activity                       | `/app/agent`                 | Background work reports in the chat; there is no separate feed.      |
+| Integrations (nav placeholder) | `/app/settings/integrations` | Settings → Integrations (Gmail).                                     |
 
 The tables, services and API routes behind these pages are unchanged, so the assistant's tools and
 the background worker keep using them.

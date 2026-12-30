@@ -1,5 +1,6 @@
 export * from './actions';
 export * from './briefing';
+export * from './chat-campaign';
 export * from './engine';
 export * from './extras';
 export * from './memory';

@@ -875,3 +875,14 @@ another method).
   use the same services).
 - Bearer tokens accepted by Supabase Auth are trusted for up to 60 s (cached by SHA-256 hash, never
   past the token's own expiry); refusals are never cached.
+
+## Changes on 2026-12-30 (one-flow chat, phase 3: campaign = chat)
+
+- No new routes. `PATCH` / `DELETE …/agent/conversations/:conversationId` are used again by the
+  sidebar's ⋯ menu; `DELETE` now pauses the chat's active campaign before deleting the chat.
+- The assistant stream's `action` events include chat-campaign actions (`create_campaign`,
+  `update_campaign`, `run_campaign`, `set_campaign_status`) that arrive already `succeeded` with
+  `authorization: "autopilot"`.
+- `GET …/agent/conversations/:conversationId` → `conversation.campaign` is set once the chat's search
+  exists. Background search reports appear as `notice` messages with `payload.report: true`.
+- New error reasons: `409 conversation_has_campaign`, `409 campaign_already_linked`.

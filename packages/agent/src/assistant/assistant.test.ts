@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApplicationSummary } from '@zuilt/applications';
 import type { CampaignView } from '@zuilt/campaigns';
 import { toActionView } from './actions';
+import { cvLocation, discoveryReport, resolveSearchLocation } from './chat-campaign';
 import { composeBriefing, renderBriefingForPrompt } from './briefing';
 import { ASSISTANT_LIMITS, needsSummary } from './engine';
 import { renderMemoriesForPrompt, addMemoryInput, type MemoryView } from './memory';
@@ -13,6 +14,7 @@ import {
   assistantToolsFor,
   toolFailureReason,
   ToolRefusal,
+  runLine,
 } from './tools';
 import { TurnRegistry } from './turns';
 import { AppError } from '@zuilt/errors';
@@ -204,26 +206,44 @@ describe('turn registry (server-side cancel)', () => {
 });
 
 describe('tools and prompt', () => {
-  it('offers campaign creation and profile reads only in workspace conversations', () => {
+  it('campaign = chat: a chat without a search can create one; a chat with one tweaks, runs and pauses it', () => {
     const ws = assistantToolsFor('workspace').map((t) => t.name);
     const campaignScope = assistantToolsFor('campaign').map((t) => t.name);
     expect(ws).toContain('create_campaign');
+    expect(ws).not.toContain('run_campaign');
     expect(campaignScope).not.toContain('create_campaign');
-    expect(campaignScope).not.toContain('get_profile');
+    expect(campaignScope).toEqual(
+      expect.arrayContaining([
+        'get_profile',
+        'update_campaign',
+        'run_campaign',
+        'set_campaign_status',
+      ]),
+    );
     expect(assistantDeclarations('campaign').map((d) => d.name)).toContain('remember');
   });
 
-  it('never lets the assistant set automation and marks every data change as confirm-first', () => {
+  it('never lets the assistant set automation; data changes are confirm-first except the chat’s own search', () => {
     for (const tool of ASSISTANT_TOOLS) {
       expect(JSON.stringify(tool.parameters)).not.toMatch(/automation|status/i);
     }
-    const decl = assistantDeclarations('workspace');
-    for (const d of decl.filter(
-      (x) => ASSISTANT_TOOLS.find((t) => t.name === x.name)?.kind === 'action',
-    )) {
-      expect(d.description).toContain('confirms it first');
+    const decl = [...assistantDeclarations('workspace'), ...assistantDeclarations('campaign')];
+    for (const d of decl) {
+      const tool = ASSISTANT_TOOLS.find((t) => t.name === d.name);
+      if (tool?.kind !== 'action') continue;
+      if (
+        ['create_campaign', 'update_campaign', 'run_campaign', 'set_campaign_status'].includes(
+          tool.name,
+        )
+      ) {
+        expect(tool.chatCampaign, tool.name).toBe(true);
+        expect(d.description).toContain('runs at once');
+      } else {
+        expect(tool.chatCampaign, tool.name).toBeFalsy();
+        expect(d.description).toContain('confirms it first');
+      }
     }
-    const names = decl.map((d) => d.name);
+    const names = assistantDeclarations('workspace').map((d) => d.name);
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) expect(name).toMatch(/^[a-z_]+$/);
   });
@@ -326,5 +346,89 @@ describe('memory, summaries, actions', () => {
     expect(v.status).toBe('expired');
     expect(v.details).toEqual(['target location: Abuja']);
     expect(toActionView({ ...row, created_at: new Date() }).status).toBe('proposed');
+  });
+});
+
+describe('campaign = chat helpers', () => {
+  const fact = (category: string, value: Record<string, unknown>, rejected = false) =>
+    ({ category, value, rejected }) as never;
+
+  it('cvLocation: contact location, then preferred location, then the current job', () => {
+    expect(cvLocation([])).toBeNull();
+    expect(
+      cvLocation([
+        fact('experience', { title: 'Dev', organization: 'A', location: 'Abuja', current: true }),
+        fact('employment_preference', { kind: 'location', value: 'Remote' }),
+        fact('contact', { kind: 'location', value: 'Lagos, Nigeria' }),
+      ]),
+    ).toBe('Lagos, Nigeria');
+    expect(
+      cvLocation([
+        fact('contact', { kind: 'location', value: 'Ibadan' }, true),
+        fact('experience', { title: 'Dev', organization: 'A', location: 'Abuja', current: true }),
+      ]),
+    ).toBe('Abuja');
+  });
+
+  it('resolveSearchLocation: the chat wins, then the CV city; remote needs none; else ask', () => {
+    const c = (targetLocation: string | null, workArrangements: string[] = []) =>
+      ({ targetLocation, workArrangements }) as never;
+    expect(resolveSearchLocation(c('London'), 'Lagos')).toEqual({
+      kind: 'chat',
+      location: 'London',
+    });
+    expect(resolveSearchLocation(c(null), 'Lagos')).toEqual({ kind: 'cv', location: 'Lagos' });
+    expect(resolveSearchLocation(c(null, ['remote']), null)).toEqual({
+      kind: 'remote',
+      location: null,
+    });
+    expect(resolveSearchLocation(c('Remote'), 'Lagos').kind).toBe('remote');
+    expect(resolveSearchLocation(c(null), null)).toEqual({ kind: 'unknown', location: null });
+  });
+
+  it('runLine and discoveryReport say plainly what happened', () => {
+    expect(runLine(null)).toContain('where do you want to work');
+    expect(runLine({ status: 'started', runId: 'x' })).toContain('searching now');
+    expect(runLine({ status: 'not_active' })).toContain('paused');
+    const counts = {
+      resultsFound: 5,
+      new: 2,
+      duplicates: 0,
+      invalid: 0,
+      excluded: 0,
+      invalidReasons: {},
+    };
+    expect(
+      discoveryReport({
+        status: 'completed',
+        reason: null,
+        counts,
+        top: [
+          {
+            id: '1',
+            title: 'Frontend Engineer',
+            company: 'Acme',
+            score: 80,
+            verification: 'verified',
+          },
+        ],
+      }),
+    ).toBe('Found 2 new openings. Best matches: Frontend Engineer at Acme.');
+    expect(
+      discoveryReport({
+        status: 'not_configured',
+        reason: 'search_not_configured',
+        counts,
+        top: [],
+      }),
+    ).toContain('isn’t set up');
+    expect(
+      discoveryReport({
+        status: 'completed',
+        reason: null,
+        counts: { ...counts, new: 0 },
+        top: [],
+      }),
+    ).toContain('no openings matched');
   });
 });

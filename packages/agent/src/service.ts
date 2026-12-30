@@ -255,7 +255,16 @@ export async function deleteConversation(
   workspaceId: string,
   conversationId: string,
 ): Promise<void> {
-  await getConversation(sql, actor, workspaceId, conversationId);
+  const conversation = await getConversation(sql, actor, workspaceId, conversationId);
+  // Campaign = chat: deleting the chat pauses its campaign, so nothing keeps running unseen.
+  // The campaign and its history are kept (and audited).
+  if (conversation.campaign?.status === 'active') {
+    await agentCall(
+      sql,
+      actor,
+      (tx) => tx`select private.set_campaign_status(${conversation.campaign!.id}, 'pause')`,
+    ).catch(() => undefined);
+  }
   await agentCall(
     sql,
     actor,

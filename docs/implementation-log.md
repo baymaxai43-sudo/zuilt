@@ -20,7 +20,10 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | M9 Application intelligence and approvals | Done (live checks deferred) | PR #15 (`1649be7`) |
 | M10 Integrations and durable execution    | Done (live checks deferred) | PR #17 (`81f03fb`) |
 | Agent as a personal assistant (PA)        | Done                        | PR #16 (`500ec06`) |
-| One-flow chat, phase 1 (speed, chat, nav) | **This PR**                 | —                  |
+| One-flow chat, phase 1 (speed, chat, nav) | Done                        | PR #19 (`1930b05`) |
+| One-flow chat, phase 2 (CV in the chat)   | Done                        | PR #20 (`ab81dda`) |
+| One-flow chat, phase 3 (campaign = chat)  | **This PR**                 | —                  |
+| One-flow chat, phases 4–5                 | Next                        | —                  |
 | M11 Credits, plans and payments           | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
@@ -63,6 +66,52 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-30 — One-flow chat, phase 3: campaign = chat
+
+**Why (owner, agreed upgrade spec §4):** there is no Campaigns page. The member says what they want
+in a chat ("find me remote React jobs"); the assistant creates that chat's campaign behind the
+scenes, runs it, reports and takes tweaks in the same thread. A new search is a new chat.
+
+**What happens now:**
+
+- A chat holds at most one campaign. `create_campaign` (chat without a search) runs at once — no
+  confirm card — creates the campaign (a taken name gets " (2)"), links it to the chat
+  (`private.link_agent_conversation_campaign`), attaches the member's newest ready CV and starts a
+  search run (M8 discovery). Location rule enforced: the chat's location wins, else the CV's city
+  (contact location → preferred location → current job), remote-only needs none; with neither the
+  run waits and the assistant asks once.
+- In a chat with a search: `update_campaign` (tweaks; a changed target/location searches again),
+  `run_campaign` (search now) and `set_campaign_status` (pause/resume) run at once on that chat's
+  campaign. These four are the "chat-campaign" tools: recorded in `agent_actions` with
+  authorisation `autopilot` and audited as `agent.action_chat_campaign`. Every other action is
+  unchanged (Ask first unless the campaign's Autopilot covers it).
+- When a search run finishes, the worker posts a short report into the campaign's chat ("Found 3 new
+  openings. Best matches: …"), as the member who asked, via `reportToCampaignChat`.
+- Sidebar: each chat shows a dot — green while its search runs (campaign active) or a reply is being
+  written, grey when paused. A ⋯ menu renames or deletes a chat; deleting a chat pauses its search
+  (the campaign and its history are kept).
+- Campaign-less actions (forget a memory) now work in campaign chats; a second campaign in one chat
+  is refused (`conversation_has_campaign`).
+
+**Database — `20270101000000_chat_campaigns.sql`:** `private.link_agent_conversation_campaign`
+(owner of the chat; same workspace; not archived; one chat per campaign; audited
+`agent_conversation.campaign_linked`), `private.agent_action_chat_campaign`, and
+`private.propose_agent_action` re-created (chat-campaign authorisation; boundary change above). New
+reasons: ZA409 `conversation_has_campaign`, `campaign_already_linked`. No new tables.
+
+**Changed:** `packages/agent/src/assistant/{chat-campaign (new), tools, actions, engine, prompt,
+index}.ts`, `packages/agent/src/{service,errors}.ts`, `packages/opportunities/src/worker.ts`
+(`onFinished` hook), `apps/worker/src/main.ts` (report in chat), web `recent-chats.tsx` (dot, menu,
+rename, delete), `app-shell.tsx`, `ui.tsx` (icons), CI smoke (latest migration).
+
+**Tests:** chat campaign create/link/run/audit, numbered names, one campaign per chat, link refusals
+(owner only, once, one chat per campaign), tweaks/search now/pause/resume, report into the chat (and
+not into another member's), delete pauses the search, ask-first flow (now on forget-memory),
+updated route test (stream → chat campaign + a proposal → confirm → reload), unit tests for the
+location rule, CV location, run/report copy and the sidebar dot. Totals in the PR.
+
+**Migrations:** `20270101000000_chat_campaigns.sql`. **Env:** none.
 
 ## 2026-12-29 — One-flow chat, phase 1: speed, messages-only chat, navigation
 

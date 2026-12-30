@@ -251,10 +251,19 @@ export function isAccessError(error: unknown): boolean {
   );
 }
 
+/** Called once a run finished (as the requester), e.g. to report it in the campaign's chat. */
+export type DiscoveryFinishedHook = (run: {
+  actor: UserActor;
+  workspaceId: string;
+  campaignId: string;
+  outcome: DiscoveryOutcome;
+}) => Promise<void>;
+
 export function createDiscoveryJobHandler(options: {
   sql: Sql;
   deps: OpportunityDeps;
   timeoutMs?: number;
+  onFinished?: DiscoveryFinishedHook;
 }) {
   const { sql, deps } = options;
   const timeoutMs = options.timeoutMs ?? DISCOVERY_TIMEOUT_MS;
@@ -292,6 +301,21 @@ export function createDiscoveryJobHandler(options: {
           signal,
         );
         ctx.log('discovery finished', { status: outcome.status, ...outcome.counts });
+        if (options.onFinished) {
+          // Reporting never fails the run: the results are already stored.
+          await options
+            .onFinished({
+              actor: { userId: run.requested_by },
+              workspaceId: run.workspace_id,
+              campaignId: run.campaign_id,
+              outcome,
+            })
+            .catch((error: unknown) =>
+              ctx.log('discovery report failed', {
+                err: error instanceof Error ? error.message : 'unknown',
+              }),
+            );
+        }
       } catch (error) {
         if (isAccessError(error)) {
           await abandon('access_revoked');
