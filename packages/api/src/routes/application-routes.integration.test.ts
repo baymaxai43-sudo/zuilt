@@ -76,6 +76,9 @@ describe.skipIf(!baseUrl)('application routes (TEST_DATABASE_URL)', () => {
 
   beforeAll(async () => {
     db = await createTestDatabase(baseUrl!, 'm9routes');
+    // This suite covers Ask first and explicit Autopilot; new campaigns start on Autopilot
+    // (phase 5), which has its own suite.
+    await db.sql`alter table public.campaigns disable trigger campaigns_autopilot_default`;
     auth = new FakeAuth(() => db.sql);
     routes = build(true);
     unconfigured = build(false);

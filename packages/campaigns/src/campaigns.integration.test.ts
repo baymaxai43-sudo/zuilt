@@ -242,13 +242,13 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
       status: 'active',
       archivedAt: null,
       executionSettings: { discoveryFrequency: 'weekly' },
+      // Phase 5: new campaigns start on full Autopilot, set by the workspace owner.
       automation: {
-        mode: 'approval_required',
+        mode: 'full',
         dailyCap: null,
         allowedActions: [],
         allowedDestinations: [],
-        setBy: null,
-        setAt: null,
+        setBy: owner.userId,
       },
       createdBy: member.userId,
       cvs: [],
@@ -260,7 +260,9 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
       },
       counts: { context: 0, facts: 0 },
     });
-    expect(await audit(created.id)).toEqual([
+    expect(
+      (await audit(created.id)).filter((e) => e.action !== 'campaign.autopilot_default'),
+    ).toEqual([
       {
         action: 'campaign.created',
         actor: member.userId,
@@ -474,7 +476,9 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
       select (select count(*)::int from public.campaign_context where campaign_id = ${c.id}) as ctx,
              (select count(*)::int from public.professional_facts where campaign_id = ${c.id}) as facts`;
     expect(leftovers[0]).toEqual({ ctx: 0, facts: 0 });
-    expect((await audit(c.id)).map((e) => e.action)).toEqual([
+    expect(
+      (await audit(c.id)).map((e) => e.action).filter((a) => a !== 'campaign.autopilot_default'),
+    ).toEqual([
       'campaign.created',
       'campaign.paused',
       'campaign.resumed',
@@ -760,7 +764,7 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
     expect(bundle.portfolioProjects).toEqual([]);
   });
 
-  it('automation: approval by default; only owners/admins enable limited or full; audited with who and when', async () => {
+  it('automation: Autopilot by default (phase 5); Ask first on request; only owners/admins enable limited or full; audited with who and when', async () => {
     // A member cannot create a fully automated campaign (service and SQL).
     await expect(create(member, ws, { automation: { mode: 'full' } })).rejects.toMatchObject({
       code: 'FORBIDDEN',
@@ -777,8 +781,17 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
       false,
     );
 
-    const c = await create(member, ws);
+    const auto = await create(member, ws);
+    expect(auto.automation).toMatchObject({ mode: 'full', setBy: owner.userId });
+    expect(campaignRequiresApproval(auto, { type: 'submit_application' })).toBe(false);
+    // Anyone can ask for Ask first, at creation or later.
+    const c = await create(member, ws, { automation: { mode: 'approval_required' } });
+    expect(c.automation.mode).toBe('approval_required');
     expect(campaignRequiresApproval(c, { type: 'submit_application' })).toBe(true);
+    // The workspace's manual-approval switch overrides Autopilot (mirrors the database).
+    expect(
+      campaignRequiresApproval({ ...auto, manualApproval: true }, { type: 'send_email' }),
+    ).toBe(true);
     await expect(
       setCampaignAutomation(sql, member, ws, c.id, automationInput.parse({ mode: 'full' })),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
@@ -875,12 +888,15 @@ describe.skipIf(!baseUrl)('campaign management (TEST_DATABASE_URL)', () => {
     );
     const changes = (await audit(c.id)).filter((e) => e.action === 'campaign.automation_changed');
     expect(changes.map((e) => [e.actor, e.metadata.from, e.metadata.to])).toEqual([
+      // Asking for Ask first at creation replaces the Autopilot default (audited).
+      [member.userId, 'full', 'approval_required'],
       [admin.userId, 'approval_required', 'limited'],
       [member.userId, 'limited', 'approval_required'],
     ]);
-    expect((await audit(full.id)).map((e) => e.action)).toEqual([
+    // Created on Autopilot by default (audited); asking for full again changes nothing.
+    expect((await audit(full.id)).map((e) => e.action).sort()).toEqual([
+      'campaign.autopilot_default',
       'campaign.created',
-      'campaign.automation_changed',
     ]);
   });
 

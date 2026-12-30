@@ -899,3 +899,12 @@ another method).
 - Search-report notices in a campaign chat carry `payload.outreach` (status, Gmail connected, up to
   25 items: kind job/gig/business, company, address, status queued/awaiting_approval/drafted).
 - Opportunities carry `targetKind`, `contactEmail`, `contactSourceUrl` where the API returns them.
+
+## Changes on 2026-12-30 (one-flow chat, phase 5: Autopilot default)
+
+- `GET`/`PATCH …/outreach-settings` → `settings` also has `manualApproval` and
+  `canEditManualApproval`; `PATCH` accepts `{ manualApproval?: boolean }` (owner/admin, else `403`;
+  audited `workspace.manual_approval_changed`).
+- Campaign views include `manualApproval` (the workspace switch). New campaigns come back with
+  `automation.mode: "full"` unless a mode is given in `POST …/campaigns`.
+- Approvals asked while manual approval is on have `decisionReason: "workspace_manual_approval"`.

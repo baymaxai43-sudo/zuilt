@@ -166,6 +166,9 @@ describe.skipIf(!baseUrl)('M10 integrations and durable execution (TEST_DATABASE
 
   beforeAll(async () => {
     db = await createTestDatabase(baseUrl!, 'integrations');
+    // This suite covers Ask first and explicit Autopilot; new campaigns start on Autopilot
+    // (phase 5), which has its own suite.
+    await db.sql`alter table public.campaigns disable trigger campaigns_autopilot_default`;
     sql = db.sql;
     // This suite tests M10 execution with many emails to one company; the phase 4 email
     // guardrails (cap, one per company, no repeats) have their own suite.

@@ -91,6 +91,9 @@ describe.skipIf(!baseUrl)('approval execution on the worker (TEST_DATABASE_URL)'
 
   beforeAll(async () => {
     db = await createTestDatabase(baseUrl!, 'workerexec');
+    // This suite covers Ask first and explicit Autopilot; new campaigns start on Autopilot
+    // (phase 5), which has its own suite.
+    await db.sql`alter table public.campaigns disable trigger campaigns_autopilot_default`;
     sql = db.sql;
     const u = await insertAuthUser(sql, { email: 'owner@worker-m10.test' });
     owner = { userId: u.id, email: u.email };

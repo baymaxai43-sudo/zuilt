@@ -321,7 +321,21 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
     const w = { workspaceId: ws };
     const read = await member.browser.call(routes.getOutreachSettings, { params: w });
     expect(read.status).toBe(200);
-    expect(read.body.data.settings).toEqual({ dailyEmailCap: 20, canEditCap: false });
+    expect(read.body.data.settings).toEqual({
+      dailyEmailCap: 20,
+      canEditCap: false,
+      manualApproval: false,
+      canEditManualApproval: false,
+    });
+    expect(
+      (
+        await member.browser.call(routes.updateOutreachSettings, {
+          method: 'PATCH',
+          params: w,
+          body: { manualApproval: true },
+        })
+      ).status,
+    ).toBe(403);
     expect(
       (
         await member.browser.call(routes.updateOutreachSettings, {
@@ -346,7 +360,18 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
       body: { dailyEmailCap: 8 },
     });
     expect(changed.status).toBe(200);
-    expect(changed.body.data.settings).toEqual({ dailyEmailCap: 8, canEditCap: true });
+    expect(changed.body.data.settings).toEqual({
+      dailyEmailCap: 8,
+      canEditCap: true,
+      manualApproval: false,
+      canEditManualApproval: true,
+    });
+    const manual = await owner.browser.call(routes.updateOutreachSettings, {
+      method: 'PATCH',
+      params: w,
+      body: { manualApproval: true },
+    });
+    expect(manual.body.data.settings.manualApproval).toBe(true);
     expect((await outsider.browser.call(routes.getOutreachSettings, { params: w })).status).toBe(
       404,
     );

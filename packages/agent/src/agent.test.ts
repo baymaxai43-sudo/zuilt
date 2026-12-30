@@ -50,6 +50,7 @@ function campaign(over: Partial<CampaignView> = {}): CampaignView {
       setBy: null,
       setAt: null,
     },
+    manualApproval: false,
     createdBy: null,
     createdAt: NOW,
     updatedAt: NOW,

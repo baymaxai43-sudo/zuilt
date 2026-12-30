@@ -121,7 +121,7 @@ export function outreachReport(o: OutreachOutcome): string {
   }
   if (total(waiting) > 0) {
     lines.push(
-      `${total(waiting)} email${total(waiting) === 1 ? ' is' : 's are'} ready for your approval (${kindPhrase(waiting)}) — nothing is sent until you approve.`,
+      `${total(waiting)} email${total(waiting) === 1 ? ' is' : 's are'} ready for your approval (${kindPhrase(waiting)}): approve or edit each one below — nothing is sent until you approve.`,
     );
   }
   if (total(drafted) > 0) {
@@ -481,6 +481,12 @@ export interface OutreachSettings {
   dailyEmailCap: number;
   /** Only owners change the cap. */
   canEditCap: boolean;
+  /**
+   * Phase 5: Autopilot is the default; with manual approval on, every email waits for the
+   * member's Approve in the chat. Owners and admins change it (audited).
+   */
+  manualApproval: boolean;
+  canEditManualApproval: boolean;
 }
 
 export const outreachSettingsInput = z
@@ -491,6 +497,7 @@ export const outreachSettingsInput = z
       .min(1, 'At least 1 a day')
       .max(100, 'At most 100 a day')
       .optional(),
+    manualApproval: z.boolean().optional(),
   })
   .strict();
 export type OutreachSettingsInput = z.output<typeof outreachSettingsInput>;
@@ -504,10 +511,15 @@ export async function getOutreachSettings(
   const [ws] = await agentCall(
     sql,
     actor,
-    (tx) => tx<{ daily_email_cap: number }[]>`
-      select daily_email_cap from public.workspaces where id = ${workspaceId}`,
+    (tx) => tx<{ daily_email_cap: number; manual_approval: boolean }[]>`
+      select daily_email_cap, manual_approval from public.workspaces where id = ${workspaceId}`,
   );
-  return { dailyEmailCap: ws?.daily_email_cap ?? 20, canEditCap: m.role === 'owner' };
+  return {
+    dailyEmailCap: ws?.daily_email_cap ?? 20,
+    canEditCap: m.role === 'owner',
+    manualApproval: ws?.manual_approval === true,
+    canEditManualApproval: m.role === 'owner' || m.role === 'admin',
+  };
 }
 
 export async function updateOutreachSettings(
@@ -522,6 +534,14 @@ export async function updateOutreachSettings(
       sql,
       actor,
       (tx) => tx`select private.set_workspace_email_cap(${workspaceId}, ${input.dailyEmailCap!})`,
+    );
+  }
+  if (input.manualApproval !== undefined) {
+    await agentCall(
+      sql,
+      actor,
+      (tx) =>
+        tx`select private.set_workspace_manual_approval(${workspaceId}, ${input.manualApproval!})`,
     );
   }
   return getOutreachSettings(sql, actor, workspaceId);

@@ -27,7 +27,21 @@ export function OutreachSettingsForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const base = `/api/workspaces/${workspaceId}/outreach-settings`;
+
+  async function setManual(on: boolean) {
+    setSwitching(true);
+    setSaved(false);
+    const res = await api<{ settings: OutreachSettings }>(base, {
+      method: 'PATCH',
+      body: { manualApproval: on },
+    });
+    setSwitching(false);
+    if (!res.ok) return setError(firstError(res) ?? res.error.message);
+    setError(null);
+    setSettings(res.data.settings);
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -48,6 +62,12 @@ export function OutreachSettingsForm({
 
   return (
     <div className="flex flex-col gap-4">
+      <ManualApprovalSwitch
+        on={settings.manualApproval}
+        canEdit={settings.canEditManualApproval}
+        busy={switching}
+        onChange={(on) => void setManual(on)}
+      />
       <ul className="flex flex-col gap-1 text-sm text-slate-700">
         {EMAIL_GUARDRAILS.map((g) => (
           <li key={g} className="flex gap-2">
@@ -85,6 +105,66 @@ export function OutreachSettingsForm({
         </p>
       )}
       {error ? <Alert tone="error">{error}</Alert> : null}
+    </div>
+  );
+}
+
+/** Copy for the Autopilot / manual approval switch (pure; unit-tested). */
+export function manualApprovalCopy(on: boolean): { title: string; description: string } {
+  return on
+    ? {
+        title: 'Manual approval is on',
+        description:
+          'Every email waits in the chat with Approve, Edit and Not now. Nothing is sent until you approve it.',
+      }
+    : {
+        title: 'Autopilot is on',
+        description:
+          'ZUILT sends the emails it writes from your Gmail without asking, within the limits below. Turn on manual approval to review each one first.',
+      };
+}
+
+export function ManualApprovalSwitch({
+  on,
+  canEdit,
+  busy,
+  onChange,
+}: {
+  on: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const copy = manualApprovalCopy(on);
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-ink">{copy.title}</p>
+        <p className="mt-0.5 text-sm text-muted">{copy.description}</p>
+        {canEdit ? null : (
+          <p className="mt-1 text-xs text-subtle">Only owners and admins can change this.</p>
+        )}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label="Manual approval"
+        disabled={!canEdit || busy}
+        onClick={() => onChange(!on)}
+        className={
+          'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 disabled:cursor-not-allowed disabled:opacity-60 ' +
+          (on ? 'bg-ink' : 'bg-slate-300')
+        }
+      >
+        <span
+          aria-hidden
+          className={
+            'inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ' +
+            (on ? 'translate-x-6' : 'translate-x-1')
+          }
+        />
+      </button>
     </div>
   );
 }

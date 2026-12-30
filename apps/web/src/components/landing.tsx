@@ -152,7 +152,7 @@ function HeroVisual() {
                 'rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700 ring-1 ring-brand-100',
               )}
             >
-              Ask first
+              Autopilot
             </span>
           </div>
           <div className="flex flex-col gap-3 p-4 text-[13px] leading-relaxed">
@@ -328,7 +328,7 @@ const FEATURES: {
   {
     icon: 'bolt',
     title: 'Automation modes',
-    body: 'Choose per campaign: ask first, act within limits, or fully automated. Approval is the default.',
+    body: 'Autopilot by default: ZUILT sends the emails it writes, within daily limits. Turn on manual approval to review each one first.',
   },
   {
     icon: 'activity',
@@ -429,7 +429,7 @@ const TRUST: { title: string; body: string; icon: IconName }[] = [
   {
     icon: 'shield',
     title: 'You stay in control',
-    body: 'Every campaign starts in “ask first” mode. More automation is a choice you make, campaign by campaign, and every change is recorded.',
+    body: 'Autopilot works inside fixed limits: at most 20 emails a day, one per company, never the same person twice, an opt-out line on every email. Turn on manual approval to review each email first. Every change is recorded.',
   },
   {
     icon: 'check',
@@ -479,12 +479,13 @@ export function Trust() {
             <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Automation mode
             </p>
-            <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl bg-white/[0.06] p-1 text-center text-[12.5px] font-medium">
-              <span className="rounded-lg bg-white px-2 py-2 text-ink shadow">Ask first</span>
-              <span className="px-2 py-2 text-slate-300">Within limits</span>
-              <span className="px-2 py-2 text-slate-300">Full</span>
+            <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1 text-center text-[12.5px] font-medium">
+              <span className="rounded-lg bg-white px-2 py-2 text-ink shadow">Autopilot</span>
+              <span className="px-2 py-2 text-slate-300">Manual approval</span>
             </div>
-            <p className="mt-3 text-xs text-slate-400">Default for every new campaign.</p>
+            <p className="mt-3 text-xs text-slate-400">
+              Autopilot is the default; one switch in Settings makes every email wait for you.
+            </p>
           </div>
         </div>
         <ul className="grid gap-4 sm:grid-cols-2">
@@ -509,8 +510,8 @@ export const FAQ_ITEMS: { q: string; a: string }[] = [
     a: 'ZUILT is just launching. You can create an account today and use what is ready: your professional profile, CV library, campaigns, the central agent, opportunity discovery and the activity feed. New capabilities arrive in stages, and early members help shape them.',
   },
   {
-    q: 'Will ZUILT apply to jobs without asking me?',
-    a: 'Not unless you choose that. Every campaign starts in “ask first” mode. You can allow more automation per campaign later. Automatic applications are coming soon and will always follow the mode you set.',
+    q: 'Will ZUILT email companies without asking me?',
+    a: 'By default, yes: that is Autopilot. It sends from your own Gmail, at most 20 emails a day, one per company, never the same person twice, each with an opt-out line. Turn on manual approval in Settings and every email waits in the chat for Approve, Edit or Not now.',
   },
   {
     q: 'Where does my data go?',

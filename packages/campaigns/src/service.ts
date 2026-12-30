@@ -85,6 +85,11 @@ export interface CampaignView {
   };
   /** Automation permission (spec §11); enforced from M9/M10 via campaignRequiresApproval. */
   automation: CampaignAutomation;
+  /**
+   * Phase 5: the workspace's manual-approval switch. When on, every external action asks first,
+   * whatever `automation` says (campaignRequiresApproval and private.approval_decision agree).
+   */
+  manualApproval: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -133,6 +138,7 @@ interface CampaignRow {
   automation_allowed_destinations: string[];
   automation_set_by: string | null;
   automation_set_at: Date | null;
+  manual_approval: boolean | null;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -211,6 +217,7 @@ function toCampaign(
       setBy: r.automation_set_by,
       setAt: iso(r.automation_set_at),
     },
+    manualApproval: r.manual_approval === true,
     createdBy: r.created_by,
     createdAt: iso(r.created_at)!,
     updatedAt: iso(r.updated_at)!,
@@ -238,6 +245,7 @@ async function loadCampaigns(
   const filter = opts.filter ?? 'all';
   const rows = await tx<CampaignRow[]>`
     select c.*,
+      (select w.manual_approval from public.workspaces w where w.id = c.workspace_id) as manual_approval,
       (select count(*)::int from public.campaign_context x where x.campaign_id = c.id) as context_count,
       (select count(*)::int from public.professional_facts f where f.campaign_id = c.id) as fact_count,
       (select count(*)::int from public.opportunities o where o.campaign_id = c.id) as opportunity_count,
@@ -305,7 +313,9 @@ export async function createCampaign(
   const id = await call(sql, actor, async (tx) => {
     const [row] = await tx<{ id: string }[]>`
       select private.create_campaign(${workspaceId}, ${tx.json(fields as never)}) as id`;
-    if (automation && automation.mode !== 'approval_required') {
+    // New campaigns start on full Autopilot (phase 5, set in the database); a mode asked for
+    // here, including Ask first, replaces that default.
+    if (automation) {
       await setAutomationTx(tx, row!.id, automation);
     }
     return row!.id;

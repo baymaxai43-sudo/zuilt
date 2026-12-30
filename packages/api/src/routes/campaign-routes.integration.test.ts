@@ -140,7 +140,8 @@ describe.skipIf(!baseUrl)('campaign routes (TEST_DATABASE_URL)', () => {
     expect(campaign).toMatchObject({
       status: 'active',
       salary: { min: 60000, max: null, currency: 'GBP', period: 'year' },
-      automation: { mode: 'approval_required' },
+      // Phase 5: new campaigns start on full Autopilot.
+      automation: { mode: 'full' },
       progress: { opportunitiesDiscovered: 0, applicationsPrepared: 0 },
     });
     const c = { ...w, campaignId: campaign.id as string };
