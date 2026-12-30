@@ -273,16 +273,15 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   the thread can no longer end on the error page (browser fallback + per-message boundaries), and
   the server logs `thread not loaded on the server` with the cause if a read fails.
 - **Phase 1:** removed from the UI (data and API kept): rename/delete a chat, clarification cards,
-  suggestion review, memory chips (memory is managed in Settings), work-plan progress. Deleting a
-  chat from the sidebar is not offered yet.
+  suggestion review, memory chips (memory is managed in Settings), work-plan progress. (Rename and
+  delete came back in phase 3.)
 - **Phase 1:** the sign-in token cache means a token revoked on Supabase keeps working on the API for
   up to 60 s.
 - **Phase 1:** the recent-chats dot shows "reply being written" only (per API process); the
   campaign running/paused dot arrives with campaign = chat (phase 3, not started).
 - **Phase 1:** the keep-warm workflow pings the Rumpty URL every 10 minutes from GitHub Actions;
   disable it if the hosting plan does not sleep or if the minutes matter.
-- **Phases 3–5** (campaign = chat, find + email, Autopilot default) were not started on 2026-12-29
-  by the owner's decision.
+- **Phases 3–5** were deferred on 2026-12-29 and built on 2026-12-30 (see below).
 - **Phase 2 (CV in chat):** no browser (Playwright) test of picking or dropping a file; guarded by
   the upload-helper tests, composer render tests, and the `use` route + `useCvVersion` integration
   tests on throwaway Postgres. A live attach with the real model (summary quality, time to the
@@ -292,3 +291,12 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 - **Phase 2:** facts from an attached CV are accepted without review. A member who wants one removed
   says so in the chat; there is no profile page to edit facts any more.
 - **Phase 2:** only the first file of a multi-file drop is attached; image CVs are not read (no OCR).
+- **Phase 3 (campaign = chat):** no browser test of the sidebar ⋯ menu (rename/delete) or the dot;
+  covered by unit tests of the dot rule and the existing route tests. A live run of "find me …" with
+  the real model and Serper is the owner's verification step.
+- **Phase 3:** old campaigns created on the removed Campaigns page are not linked to any chat; they
+  keep running only if something requests a run. Old chats without a campaign get one the next time
+  the member says what they want in them.
+- **Phase 3:** a run's report goes to the chat of the member who asked; teammates' chats are not
+  written to. Scheduled (automatic) re-runs are not added; a run happens when the campaign is set up,
+  re-targeted, or the member says "search again".

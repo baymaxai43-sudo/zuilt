@@ -24,8 +24,11 @@ import {
 import {
   createCampaign,
   createCampaignInput,
+  getCampaign,
   getCampaignContext,
   listCampaigns,
+  setCampaignCvs,
+  setCampaignStatus,
   updateCampaign,
   updateCampaignInput,
 } from '@zuilt/campaigns';
@@ -39,10 +42,18 @@ import {
 import type { Sql, UserActor } from '@zuilt/db';
 import { AppError } from '@zuilt/errors';
 import { getProfile, listCvs } from '@zuilt/identity';
+import type { CampaignView } from '@zuilt/campaigns';
 import { listCampaignOpportunities } from '@zuilt/opportunities';
 import { GroundingIndex } from '@zuilt/identity';
 import { agentCall } from '../service';
 import { buildBriefing } from './briefing';
+import {
+  memberCvLocation,
+  remoteOnly,
+  resolveSearchLocation,
+  startCampaignRun,
+  type RunStart,
+} from './chat-campaign';
 import { deleteMemory, listMemories } from './memory';
 
 /**
@@ -115,6 +126,8 @@ export interface ActionOutcome {
 
 export interface ActionTool<I = unknown> extends BaseTool<I> {
   kind: 'action';
+  /** Changes only this chat's own search settings: runs at once, no confirm card (still audited). */
+  chatCampaign?: boolean;
   /** Validate against live data, enforce scope, resolve names. Throws ToolRefusal. */
   plan(args: I, ctx: AssistantToolContext): Promise<ActionPlan>;
   /** Detail lines for the confirm card (pure). */
@@ -227,7 +240,7 @@ const getProfileTool: ReadTool<Record<string, never>> = {
   description:
     'The member’s professional profile: facts they provided or verified (skills, experience, education, preferences) and how many AI suggestions await their review.',
   parameters: { type: 'OBJECT', properties: {} },
-  scopes: ['workspace'],
+  scopes: ['workspace', 'campaign'],
   input: z.object({}).passthrough() as unknown as z.ZodType<Record<string, never>>,
   async run(_args, ctx) {
     const p = await getProfile(ctx.sql, ctx.actor, ctx.workspaceId);
@@ -588,16 +601,51 @@ const fieldLines = (fields: Record<string, unknown>) =>
 
 type CampaignArgs = z.output<typeof createCampaignInput>;
 
+/** What happened to the search run, in one line for the chat (pure). */
+export function runLine(run: RunStart | null): string {
+  if (!run) {
+    return 'Before I search: where do you want to work (a city or country, or remote)?';
+  }
+  switch (run.status) {
+    case 'started':
+      return 'I’m searching now and will report back here.';
+    case 'already_running':
+      return 'A search is already running; I’ll report back here.';
+    case 'not_active':
+      return 'It’s paused, so nothing is searched until you resume it.';
+    case 'rate_limited':
+      return 'You’ve hit today’s search limit; I’ll search again tomorrow.';
+  }
+}
+
+async function runIfLocated(
+  ctx: AssistantToolContext,
+  campaign: CampaignView,
+  cvCity: string | null,
+) {
+  const where = resolveSearchLocation(campaign, cvCity);
+  if (where.kind === 'unknown') return { where, run: null };
+  return { where, run: await startCampaignRun(ctx.sql, ctx.actor, ctx.workspaceId, campaign.id) };
+}
+
+const NAME_MAX = 120;
+const nthName = (name: string, n: number) => {
+  if (n === 1) return name;
+  const suffix = ` (${n})`;
+  return `${name.slice(0, NAME_MAX - suffix.length).trimEnd()}${suffix}`;
+};
+
 const createCampaignTool: ActionTool<CampaignArgs> = {
   kind: 'action',
+  chatCampaign: true,
   name: 'create_campaign',
-  label: 'Create a campaign',
+  label: 'Set up this chat’s search',
   description:
-    'Create a new job campaign from what the member said. Only include fields they gave. Automation cannot be set here.',
+    'Set up THIS chat’s search (its campaign) from what the member wants, e.g. "find me remote React jobs". Use it as soon as they say what they want; it runs at once (no confirm card), is linked to this chat and starts searching. Include only fields they gave; location: what they said wins (leave it out to use their CV’s city). One per chat: later tweaks use update_campaign; a different search belongs in a new chat. Automation cannot be set here.',
   parameters: {
     type: 'OBJECT',
     properties: {
-      name: S('Short campaign name'),
+      name: S('Short name for the search, e.g. "Remote React roles"'),
       targetRole: S('Target role'),
       ...campaignFields,
     },
@@ -611,21 +659,68 @@ const createCampaignTool: ActionTool<CampaignArgs> = {
   async plan(args) {
     if (args.automation) throw new ToolRefusal('automation', 'Automation is set by a person.');
     return {
-      summary: `Create the campaign “${args.name}” for ${args.targetRole} roles`,
+      summary: `Set up this chat’s search: ${args.targetRole}${args.targetLocation ? ` in ${args.targetLocation}` : ''}`,
       campaignId: null,
       applicationId: null,
     };
   },
   describe: (args) => fieldLines({ ...args, name: undefined, targetRole: args.targetRole }),
   async execute(args, ctx) {
-    const c = await createCampaign(ctx.sql, ctx.actor, ctx.workspaceId, {
-      ...args,
-      automation: undefined,
+    const cvCity = await memberCvLocation(ctx.sql, ctx.actor, ctx.workspaceId);
+    const fields = { ...args, automation: undefined };
+    const wantsRemoteOnly = remoteOnly({
+      workArrangements: fields.workArrangements ?? [],
+      targetLocation: fields.targetLocation ?? null,
     });
+    if (!fields.targetLocation && cvCity && !wantsRemoteOnly) fields.targetLocation = cvCity;
+    let campaign: CampaignView | null = null;
+    for (let n = 1; n <= 5 && !campaign; n++) {
+      try {
+        campaign = await createCampaign(ctx.sql, ctx.actor, ctx.workspaceId, {
+          ...fields,
+          name: nthName(args.name, n),
+        });
+      } catch (error) {
+        if (toolFailureReason(error) !== 'campaign_name_taken' || n === 5) throw error;
+      }
+    }
+    const c = campaign!;
+    await agentCall(
+      ctx.sql,
+      ctx.actor,
+      (tx) => tx`select private.link_agent_conversation_campaign(${ctx.conversationId}, ${c.id})`,
+    );
+    // From here on this chat is about this campaign.
+    ctx.campaignId = c.id;
+    // Use the member's newest ready CV for drafts.
+    try {
+      const cvs = await listCvs(ctx.sql, ctx.actor, ctx.workspaceId);
+      const ready = cvs.find((cv) => cv.currentVersion?.uploadStatus === 'uploaded');
+      if (ready) {
+        await setCampaignCvs(ctx.sql, ctx.actor, ctx.workspaceId, c.id, {
+          cvIds: [ready.id],
+          primaryCvId: ready.id,
+        });
+      }
+    } catch {
+      // A CV that is not ready yet is attached later; the search does not need it.
+    }
+    const fresh = await getCampaign(ctx.sql, ctx.actor, ctx.workspaceId, c.id);
+    const { where, run } = await runIfLocated(ctx, fresh, cvCity);
+    const place =
+      where.kind === 'remote'
+        ? ' (remote)'
+        : where.location
+          ? ` in ${where.location}${where.kind === 'cv' ? ' (from your CV)' : ''}`
+          : '';
     return {
-      message: `Created the campaign “${c.name}”. It starts on Ask first.`,
-      result: { campaignId: c.id },
-      link: `/app/campaigns/${c.id}`,
+      message: `Set up the search “${c.name}”: ${c.targetRole}${place}. ${runLine(run)}`,
+      result: {
+        campaignId: c.id,
+        location: where.location,
+        locationFrom: where.kind,
+        run: run?.status ?? 'location_needed',
+      },
     };
   },
 };
@@ -634,10 +729,11 @@ type UpdateCampaignArgs = z.output<typeof updateCampaignInput> & { campaignId: s
 
 const updateCampaignTool: ActionTool<UpdateCampaignArgs> = {
   kind: 'action',
+  chatCampaign: true,
   name: 'update_campaign',
-  label: 'Update the campaign',
+  label: 'Update the search',
   description:
-    'Change a campaign’s settings (target, location, skills, companies, instructions). Only the fields to change. Never automation or status.',
+    'Change this chat’s search (its campaign): target, location, skills, companies, instructions — whenever the member tweaks what they want. Only the fields to change. Runs at once on this chat’s own campaign; a changed target or location starts a fresh search. Never automation or status.',
   parameters: {
     type: 'OBJECT',
     properties: {
@@ -665,7 +761,7 @@ const updateCampaignTool: ActionTool<UpdateCampaignArgs> = {
     args.campaignId = id;
     const b = await getCampaignContext(ctx.sql, ctx.actor, ctx.workspaceId, id);
     return {
-      summary: `Update the campaign “${b.campaign.name}”`,
+      summary: `Update the search “${b.campaign.name}”`,
       campaignId: id,
       applicationId: null,
     };
@@ -674,10 +770,88 @@ const updateCampaignTool: ActionTool<UpdateCampaignArgs> = {
   async execute(args, ctx) {
     const { campaignId, ...fields } = args;
     const c = await updateCampaign(ctx.sql, ctx.actor, ctx.workspaceId, campaignId, fields);
+    const retarget = [
+      'targetRole',
+      'targetLocation',
+      'workArrangements',
+      'employmentTypes',
+      'targetIndustry',
+    ].some((k) => (fields as Record<string, unknown>)[k] !== undefined);
+    let tail = '';
+    if (retarget && c.status === 'active' && ctx.campaignId === c.id) {
+      const cvCity = await memberCvLocation(ctx.sql, ctx.actor, ctx.workspaceId);
+      const { run } = await runIfLocated(ctx, c, cvCity);
+      tail = ` ${runLine(run)}`;
+    }
     return {
-      message: `Updated the campaign “${c.name}”.`,
+      message: `Updated the search “${c.name}”.${tail}`,
       result: { campaignId: c.id },
-      link: `/app/campaigns/${c.id}`,
+    };
+  },
+};
+
+const runCampaignTool: ActionTool<Record<string, never>> = {
+  kind: 'action',
+  chatCampaign: true,
+  name: 'run_campaign',
+  label: 'Search now',
+  description:
+    'Search again now for this chat’s campaign (new openings). Runs at once; results are reported in this chat when the search finishes. If the result says location_needed, ask once where they want to work.',
+  parameters: { type: 'OBJECT', properties: {} },
+  scopes: ['campaign'],
+  input: z.object({}).passthrough() as unknown as z.ZodType<Record<string, never>>,
+  async plan(_args, ctx) {
+    const id = scopedCampaign(ctx, null);
+    return { summary: 'Search now for this chat’s campaign', campaignId: id, applicationId: null };
+  },
+  describe: () => ['searches now; results are reported in this chat'],
+  async execute(_args, ctx) {
+    const id = scopedCampaign(ctx, null);
+    const c = await getCampaign(ctx.sql, ctx.actor, ctx.workspaceId, id);
+    const cvCity = await memberCvLocation(ctx.sql, ctx.actor, ctx.workspaceId);
+    const { run } = await runIfLocated(ctx, c, cvCity);
+    return {
+      message: runLine(run),
+      result: { campaignId: id, run: run?.status ?? 'location_needed' },
+    };
+  },
+};
+
+const setCampaignStatusTool: ActionTool<{ change: 'pause' | 'resume' }> = {
+  kind: 'action',
+  chatCampaign: true,
+  name: 'set_campaign_status',
+  label: 'Pause or resume',
+  description:
+    'Pause this chat’s campaign (no searching or emailing until resumed) or resume it, when the member asks.',
+  parameters: {
+    type: 'OBJECT',
+    properties: { change: ENUM(['pause', 'resume'], 'pause or resume') },
+    required: ['change'],
+  },
+  scopes: ['campaign'],
+  input: z.object({ change: z.enum(['pause', 'resume']) }),
+  async plan(args, ctx) {
+    const id = scopedCampaign(ctx, null);
+    return {
+      summary:
+        args.change === 'pause' ? 'Pause this chat’s campaign' : 'Resume this chat’s campaign',
+      campaignId: id,
+      applicationId: null,
+    };
+  },
+  describe: (args) => [args.change === 'pause' ? 'nothing runs until you resume' : 'it runs again'],
+  async execute(args, ctx) {
+    const id = scopedCampaign(ctx, null);
+    const before = await getCampaign(ctx.sql, ctx.actor, ctx.workspaceId, id);
+    const want = args.change === 'pause' ? 'paused' : 'active';
+    const c =
+      before.status === want
+        ? before
+        : await setCampaignStatus(ctx.sql, ctx.actor, ctx.workspaceId, id, args.change);
+    return {
+      message: c.status === 'paused' ? `Paused “${c.name}”.` : `Resumed “${c.name}”.`,
+      result: { campaignId: id, status: c.status },
     };
   },
 };
@@ -1141,6 +1315,8 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   listMemoriesTool,
   createCampaignTool,
   updateCampaignTool,
+  runCampaignTool,
+  setCampaignStatusTool,
   startApplicationTool,
   draftDocumentTool,
   requestSendApprovalTool,
@@ -1179,9 +1355,11 @@ export function assistantDeclarations(scope: 'workspace' | 'campaign'): AiToolDe
     ...assistantToolsFor(scope).map((t) => ({
       name: t.name,
       description:
-        t.kind === 'action'
-          ? `${t.description} (Changes data: the member confirms it first unless the campaign is on Autopilot.)`
-          : t.description,
+        t.kind !== 'action'
+          ? t.description
+          : t.chatCampaign
+            ? `${t.description} (Changes only this chat’s own search: runs at once, recorded.)`
+            : `${t.description} (Changes data: the member confirms it first unless the campaign is on Autopilot.)`,
       parameters: t.parameters,
     })),
     REMEMBER_TOOL,

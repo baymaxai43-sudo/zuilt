@@ -1051,3 +1051,25 @@ boundary. If it recurs, the server log line `thread not loaded on the server` na
   turn.
 - **Onboarding.** `/onboarding/cv` marks the step done (`POST /api/onboarding/cv {action:"skip"}`)
   and redirects to the chat; onboarding is one step (workspace).
+
+## 18. One-flow chat, phase 3: campaign = chat (2026-12-30)
+
+- **One campaign per chat.** `agent_conversations.campaign_id` (M6) is now set by the assistant:
+  `private.link_agent_conversation_campaign(conversation, campaign)` links a chat that has none to a
+  campaign no other chat holds. A linked chat is "campaign scope" for the assistant from then on.
+- **Chat-campaign tools** (`chatCampaign: true` in `packages/agent/src/assistant/tools.ts`):
+  `create_campaign`, `update_campaign`, `run_campaign`, `set_campaign_status`. The database
+  (`private.agent_action_chat_campaign`, used by `propose_agent_action`) authorises them at once
+  when they act on the chat's own campaign (or create it); they are still `agent_actions` rows and
+  audited (`agent.action_chat_campaign`, `agent.action_succeeded`). The assistant can never set a
+  campaign's automation.
+- **Location rule** (`chat-campaign.ts`): `resolveSearchLocation` — chat location > CV city
+  (`cvLocation`: contact location, preferred location, current job) > remote-only > unknown (ask
+  once; the run is not started).
+- **Runs and reports.** A run is an M8 discovery request (`requestOpportunityDiscovery`). The
+  discovery job handler takes an `onFinished` hook; the worker uses it to post a notice into the
+  campaign's chat as the requester (`reportToCampaignChat`, RLS: only the chat's owner). Reporting
+  never fails a run.
+- **Sidebar.** `GET …/agent/conversations` already returns `campaign {id, name, status}`; the web
+  shows green (active or replying) / grey (paused) and a ⋯ menu using the existing rename (`PATCH`)
+  and delete (`DELETE`) routes. Deleting a chat pauses its active campaign first.

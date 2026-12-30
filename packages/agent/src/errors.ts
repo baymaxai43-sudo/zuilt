@@ -29,7 +29,9 @@ export type AgentErrorReason =
   | 'invalid_memory'
   | 'invalid_action'
   | 'invalid_summary'
-  | 'action_rate_limited';
+  | 'action_rate_limited'
+  | 'conversation_has_campaign'
+  | 'campaign_already_linked';
 
 const REASONS: Record<AgentErrorReason, { code: ErrorCode; message: string }> = {
   conversation_not_found: { code: 'NOT_FOUND', message: 'Conversation not found.' },
@@ -68,6 +70,14 @@ const REASONS: Record<AgentErrorReason, { code: ErrorCode; message: string }> = 
   action_rate_limited: {
     code: 'RATE_LIMITED',
     message: `The assistant has proposed too many changes recently (${AGENT_ACTION_LIMITS.perUserPerHour} an hour). Try again later.`,
+  },
+  conversation_has_campaign: {
+    code: 'CONFLICT',
+    message: 'This chat already has its search. Start a new chat for a different search.',
+  },
+  campaign_already_linked: {
+    code: 'CONFLICT',
+    message: 'That campaign already belongs to another chat.',
   },
   workspace_rate_limited: {
     code: 'RATE_LIMITED',

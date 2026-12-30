@@ -542,7 +542,11 @@ export async function runAssistantTurn(
           },
         });
       });
-      await addQuestions(deps, conversationId, messageId, ruleQuestions);
+      // Rule questions were worked out for the chat's scope at the start of the turn; when the
+      // turn set up this chat's campaign the scope changed, so they are not stored.
+      if (toolCtx.campaignId === campaignId) {
+        await addQuestions(deps, conversationId, messageId, ruleQuestions);
+      }
       await finishUsage(deps, usageId, 'succeeded', null, calls, tokens);
       mark('done');
       deps.logger?.info('assistant turn completed', {

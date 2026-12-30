@@ -82,7 +82,12 @@ export function AppShell({
       </Link>
       <nav aria-label="Recent chats" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         <p className="px-3 pb-1 pt-2 text-xs font-semibold text-subtle">Recent chats</p>
-        <RecentChatList chats={chats} currentId={currentChat} onNavigate={close} />
+        <RecentChatList
+          chats={chats}
+          currentId={currentChat}
+          workspaceId={activeId}
+          onNavigate={close}
+        />
       </nav>
       <nav aria-label="Main" className="border-t border-line pt-2">
         <ul className="flex flex-col gap-0.5">

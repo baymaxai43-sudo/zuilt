@@ -29,7 +29,9 @@ import { hostname } from 'node:os';
 import {
   createSpecialistJobHandler,
   createSpecialistRunners,
+  discoveryReport,
   jobFailureReason,
+  reportToCampaignChat,
 } from '@zuilt/agent';
 import { FirecrawlAdapter } from '@zuilt/identity';
 import { createApprovalExecutionJobHandler, gmailRuntimeFromEnv } from '@zuilt/integrations';
@@ -113,7 +115,16 @@ async function main(): Promise<number> {
         sql,
         runners: createSpecialistRunners(opportunityDeps, { ai }),
       }),
-      createDiscoveryJobHandler({ sql, deps: opportunityDeps }),
+      createDiscoveryJobHandler({
+        sql,
+        deps: opportunityDeps,
+        // Campaign = chat: a finished search is reported in the campaign's chat.
+        onFinished: async ({ actor, campaignId, outcome }) => {
+          await reportToCampaignChat(sql, actor, campaignId, discoveryReport(outcome), {
+            discovery: { runId: outcome.runId, status: outcome.status, new: outcome.counts.new },
+          });
+        },
+      }),
     );
     // M10: approved emails are sent with the requester's Gmail (send-only), at most once.
     const gmailRuntime = gmailRuntimeFromEnv(env);

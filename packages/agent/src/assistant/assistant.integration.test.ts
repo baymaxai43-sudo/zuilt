@@ -31,7 +31,13 @@ import {
   createInvitation,
   createWorkspace,
 } from '@zuilt/workspaces';
-import { appendMessage, createConversation, getConversationDetail } from '../service';
+import {
+  appendMessage,
+  createConversation,
+  deleteConversation,
+  getConversationDetail,
+} from '../service';
+import { reportToCampaignChat } from './chat-campaign';
 import { cancelAction, confirmAction, getAction, type ActionView } from './actions';
 import { buildBriefing } from './briefing';
 import { runAssistantTurn, type AssistantEvent, ASSISTANT_LIMITS } from './engine';
@@ -304,11 +310,11 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
     await clearMemories(sql, owner, ws);
   });
 
-  it('ask first: a proposal waits for confirmation, runs once on confirm, and is audited', async () => {
+  it('campaign = chat: create_campaign runs at once, links the chat, starts a search and is audited', async () => {
     const c = await createConversation(sql, owner, ws, {});
     const provider = ai((r) =>
       lastIsTool(r)
-        ? { text: 'I can set that up — confirm the card below.' }
+        ? { text: 'Set up your search — searching now.' }
         : {
             toolCalls: [
               call('create_campaign', {
@@ -321,23 +327,169 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
           },
     );
     const events: AssistantEvent[] = [];
-    const before = (await listCampaigns(sql, owner, ws)).length;
-    const result = await turn(
-      owner,
-      provider,
-      c.id,
-      'Create a campaign for fintech frontend roles in Lagos',
-      {
-        events,
-      },
-    );
+    const result = await turn(owner, provider, c.id, 'Find me fintech frontend roles in Lagos', {
+      events,
+    });
     expect(result.outcome.status).toBe('replied');
-    expect((await listCampaigns(sql, owner, ws)).length).toBe(before); // nothing happened yet
+    const toolResult = toolResults(provider.requests.at(-1)!)[0];
+    expect(toolResult).toMatchObject({ status: 'done' });
+    const action = (events.find((e) => e.type === 'action') as { action: ActionView }).action;
+    expect(action).toMatchObject({
+      tool: 'create_campaign',
+      status: 'succeeded',
+      authorization: 'autopilot',
+    });
+    expect(action.outcome).toContain('Fintech frontend');
+    expect(action.outcome).toContain('searching now');
+    const created = (await listCampaigns(sql, owner, ws)).find(
+      (x) => x.name === 'Fintech frontend',
+    )!;
+    expect(created.automation.mode).toBe('approval_required'); // set only by owner/admin settings
+    const [conv] = await sql<{ campaign_id: string | null }[]>`
+      select campaign_id from public.agent_conversations where id = ${c.id}`;
+    expect(conv!.campaign_id).toBe(created.id);
+    const [run] = await sql<{ n: number }[]>`
+      select count(*)::int as n from public.opportunity_discovery_runs where campaign_id = ${created.id}`;
+    expect(run!.n).toBe(1);
+    expect(await auditCount('agent.action_chat_campaign', action.id)).toBe(1);
+    expect(await auditCount('agent.action_succeeded', action.id)).toBe(1);
+    expect(await auditCount('agent_conversation.campaign_linked', c.id)).toBe(1);
+
+    // The same name in a new chat gets a numbered name; one campaign per chat.
+    const c2 = await createConversation(sql, owner, ws, {});
+    const again = ai((r) =>
+      lastIsTool(r)
+        ? { text: 'Done.' }
+        : {
+            toolCalls: [
+              call('create_campaign', {
+                name: 'Fintech frontend',
+                targetRole: 'Frontend Engineer',
+              }),
+              call('create_campaign', { name: 'Second', targetRole: 'Designer' }),
+            ],
+          },
+    );
+    await turn(owner, again, c2.id, 'Fintech frontend again, and designers too');
+    const results = toolResults(again.requests.at(-1)!);
+    expect(results[0]).toMatchObject({ status: 'done' });
+    expect(results[1]).toMatchObject({ error: 'conversation_has_campaign' });
+    const names = (await listCampaigns(sql, owner, ws)).map((x) => x.name);
+    expect(names).toContain('Fintech frontend (2)');
+    expect(names).not.toContain('Second');
+    // No location in the chat and none on the CV: the search waits and asks once.
+    expect(String(results[0].outcome)).toContain('where do you want to work');
+    const second = await getConversationDetail(sql, owner, ws, c2.id);
+    expect(second.conversation.campaign?.name).toBe('Fintech frontend (2)');
+
+    // Linking is the chat owner's and only once.
+    await expect(
+      withUserContext(
+        sql,
+        owner,
+        (tx) =>
+          tx`select private.link_agent_conversation_campaign(${c.id}, ${second.conversation.campaign!.id})`,
+      ),
+    ).rejects.toMatchObject({ message: 'conversation_has_campaign' });
+    const c3 = await createConversation(sql, owner, ws, {});
+    await expect(
+      withUserContext(
+        sql,
+        owner,
+        (tx) => tx`select private.link_agent_conversation_campaign(${c3.id}, ${created.id})`,
+      ),
+    ).rejects.toMatchObject({ message: 'campaign_already_linked' });
+    await expect(
+      withUserContext(
+        sql,
+        member,
+        (tx) => tx`select private.link_agent_conversation_campaign(${c3.id}, ${created.id})`,
+      ),
+    ).rejects.toMatchObject({ message: 'conversation_not_found' });
+  });
+
+  it('chat campaign: tweaks, search now and pause/resume run on the chat’s own campaign', async () => {
+    const campaign = await newCampaign(owner);
+    const c = await createConversation(sql, owner, ws, { campaignId: campaign.id });
+    const provider = ai((r) =>
+      lastIsTool(r)
+        ? { text: 'Updated and paused.' }
+        : {
+            toolCalls: [
+              call('update_campaign', { instructions: 'Fintech only' }),
+              call('run_campaign', {}),
+              call('set_campaign_status', { change: 'pause' }),
+            ],
+          },
+    );
+    const events: AssistantEvent[] = [];
+    await turn(owner, provider, c.id, 'Fintech only, search again, then pause', { events });
+    const actions = events
+      .filter((e): e is Extract<AssistantEvent, { type: 'action' }> => e.type === 'action')
+      .map((e) => e.action);
+    expect(actions.map((x) => [x.tool, x.status, x.authorization])).toEqual([
+      ['update_campaign', 'succeeded', 'autopilot'],
+      ['run_campaign', 'succeeded', 'autopilot'],
+      ['set_campaign_status', 'succeeded', 'autopilot'],
+    ]);
+    expect(actions[1]!.outcome).toContain('searching now');
+    const [row] = await sql<{ status: string; instructions: string }[]>`
+      select status, instructions from public.campaigns where id = ${campaign.id}`;
+    expect(row).toMatchObject({ status: 'paused', instructions: 'Fintech only' });
+    const resume = ai((r) =>
+      lastIsTool(r)
+        ? { text: 'Resumed.' }
+        : { toolCalls: [call('set_campaign_status', { change: 'resume' })] },
+    );
+    await turn(owner, resume, c.id, 'Resume it');
+    const [after] = await sql<{ status: string }[]>`
+      select status from public.campaigns where id = ${campaign.id}`;
+    expect(after!.status).toBe('active');
+  });
+
+  it('reports background search results in the campaign’s chat; deleting the chat pauses its search', async () => {
+    const campaign = await newCampaign(owner);
+    expect(await reportToCampaignChat(sql, owner, campaign.id, 'Found 2 new openings.')).toBeNull();
+    const c = await createConversation(sql, owner, ws, { campaignId: campaign.id });
+    const id = await reportToCampaignChat(sql, owner, campaign.id, 'Found 2 new openings.', {
+      discovery: { new: 2 },
+    });
+    expect(id).toBeTruthy();
+    const detail = await getConversationDetail(sql, owner, ws, c.id);
+    expect(detail.messages.at(-1)).toMatchObject({
+      kind: 'notice',
+      content: 'Found 2 new openings.',
+      payload: { report: true, discovery: { new: 2 } },
+    });
+    // Another member's chat is never written to.
+    expect(await reportToCampaignChat(sql, member, campaign.id, 'x')).toBeNull();
+
+    await deleteConversation(sql, owner, ws, c.id);
+    const [row] = await sql<{ status: string }[]>`
+      select status from public.campaigns where id = ${campaign.id}`;
+    expect(row!.status).toBe('paused');
+  });
+
+  it('ask first: a proposal waits for confirmation, runs once on confirm, and is audited', async () => {
+    const memory = await addMemory(sql, owner, ws, {
+      kind: 'fact',
+      body: 'Temporary note',
+    } as never);
+    const c = await createConversation(sql, owner, ws, {});
+    const provider = ai((r) =>
+      lastIsTool(r)
+        ? { text: 'I can forget that — confirm the card below.' }
+        : { toolCalls: [call('forget_memory', { memoryId: memory.id })] },
+    );
+    const events: AssistantEvent[] = [];
+    const result = await turn(owner, provider, c.id, 'Forget the temporary note', { events });
+    expect(result.outcome.status).toBe('replied');
+    expect((await listMemories(sql, owner, ws)).map((m) => m.id)).toContain(memory.id);
     const toolResult = toolResults(provider.requests.at(-1)!)[0];
     expect(toolResult).toMatchObject({ status: 'awaiting_confirmation' });
     const proposed = events.find((e) => e.type === 'action');
     expect(proposed).toMatchObject({
-      action: { tool: 'create_campaign', status: 'proposed', authorization: null },
+      action: { tool: 'forget_memory', status: 'proposed', authorization: null },
     });
     const actionId = (proposed as { action: { id: string } }).action.id;
     const detail = await getConversationDetail(sql, owner, ws, c.id);
@@ -350,17 +502,10 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
 
     const done = await confirmAction({ sql, actor: owner, ai: provider }, ws, actionId);
     expect(done).toMatchObject({ status: 'succeeded', authorization: 'user_confirmed' });
-    expect(done.outcome).toContain('Fintech frontend');
-    const created = (await listCampaigns(sql, owner, ws)).find(
-      (x) => x.name === 'Fintech frontend',
-    );
-    expect(created?.automation.mode).toBe('approval_required');
+    expect((await listMemories(sql, owner, ws)).map((m) => m.id)).not.toContain(memory.id);
     await expect(
       confirmAction({ sql, actor: owner, ai: provider }, ws, actionId),
     ).rejects.toMatchObject({ httpStatus: 409 });
-    expect(
-      (await listCampaigns(sql, owner, ws)).filter((x) => x.name === 'Fintech frontend'),
-    ).toHaveLength(1);
     for (const action of [
       'agent.action_proposed',
       'agent.action_confirmed',
@@ -374,23 +519,26 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
 
   it('cancel and expiry: cancelled or stale proposals never run', async () => {
     const campaign = await newCampaign(owner);
+    const m1 = await addMemory(sql, owner, ws, { kind: 'fact', body: 'Keep one' } as never);
+    const m2 = await addMemory(sql, owner, ws, { kind: 'fact', body: 'Keep two' } as never);
+    // A campaign chat can still act on things that belong to no campaign.
     const c = await createConversation(sql, owner, ws, { campaignId: campaign.id });
     const provider = ai((r) =>
       lastIsTool(r)
         ? { text: 'Proposed.' }
         : {
             toolCalls: [
-              call('update_campaign', { instructions: 'Avoid agencies' }),
-              call('update_campaign', { targetLocation: 'Abuja' }),
+              call('forget_memory', { memoryId: m1.id }),
+              call('forget_memory', { memoryId: m2.id }),
             ],
           },
     );
     const events: AssistantEvent[] = [];
-    await turn(owner, provider, c.id, 'Avoid agencies and switch to Abuja', { events });
+    await turn(owner, provider, c.id, 'Forget both notes', { events });
     const [first, second] = events
       .filter((e): e is Extract<AssistantEvent, { type: 'action' }> => e.type === 'action')
       .map((e) => e.action);
-    expect(first!.details.join(' ')).toContain('Avoid agencies');
+    expect(first!.summary).toContain('Keep one');
 
     const cancelled = await cancelAction(sql, owner, ws, first!.id);
     expect(cancelled.status).toBe('cancelled');
@@ -407,9 +555,9 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
     const [row] = await sql<{ status: string }[]>`
       select status from public.agent_actions where id = ${second!.id}`;
     expect(row!.status).toBe('expired');
-    const [kept] = await sql<{ target_location: string; instructions: string | null }[]>`
-      select target_location, instructions from public.campaigns where id = ${campaign.id}`;
-    expect(kept).toMatchObject({ target_location: 'Lagos', instructions: null });
+    const ids = (await listMemories(sql, owner, ws)).map((m) => m.id);
+    expect(ids).toEqual(expect.arrayContaining([m1.id, m2.id]));
+    await clearMemories(sql, owner, ws);
   });
 
   it('Autopilot: in-app work on an Autopilot campaign runs without asking, still audited; ineligible tools and a demoted setter ask', async () => {
@@ -446,7 +594,8 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
       authorization: 'autopilot',
       automationMode: 'full',
     });
-    expect(actions[1]).toMatchObject({ tool: 'update_campaign', status: 'proposed' });
+    // The chat's own campaign settings never need a confirm card.
+    expect(actions[1]).toMatchObject({ tool: 'update_campaign', status: 'succeeded' });
     expect(toolResults(provider.requests.at(-1)!)[0]).toMatchObject({
       status: 'done_on_autopilot',
     });
@@ -517,7 +666,7 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
         ? {
             text: [
               'Your profile is a good start.',
-              'You built the merchant dashboard at Paystack in React. You led the payments team at Google for 7 years.',
+              'You built the merchant dashboard at Paystack in React. You led the payments team at Google for 17 years.',
               'Want me to suggest roles?',
             ].join('\n'),
           }
@@ -531,7 +680,7 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
     expect(done.removedClaims).toMatchObject([
       {
         text: expect.stringContaining('Google'),
-        unsupported: expect.arrayContaining(['7', 'Google']),
+        unsupported: expect.arrayContaining(['17', 'Google']),
       },
     ]);
     const detail = await getConversationDetail(sql, owner, ws, c.id);
@@ -757,18 +906,21 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
   });
 
   it('rate limits: chat turns, proposed actions per hour, and actions per turn are capped', async () => {
+    const memories = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        addMemory(sql, owner, ws, { kind: 'fact', body: `Bulk note ${i}` } as never),
+      ),
+    );
     const c = await createConversation(sql, owner, ws, {});
     // Per turn: at most 4 calls a round and 3 actions a turn.
     const provider = ai((r) =>
       lastIsTool(r)
         ? { text: 'Proposed a few.' }
         : {
-            toolCalls: Array.from({ length: 5 }, (_, i) =>
-              call('create_campaign', { name: `Bulk ${i}`, targetRole: 'Engineer' }),
-            ),
+            toolCalls: memories.map((m) => call('forget_memory', { memoryId: m.id })),
           },
     );
-    await turn(owner, provider, c.id, 'Create five campaigns');
+    await turn(owner, provider, c.id, 'Forget five notes');
     const results = toolResults(provider.requests.at(-1)!);
     expect(results).toHaveLength(ASSISTANT_LIMITS.maxCallsPerRound);
     expect(results.map((r) => r.status ?? r.error)).toEqual([
@@ -777,6 +929,7 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
       'awaiting_confirmation',
       'too_many_actions',
     ]);
+    await clearMemories(sql, owner, ws);
 
     // Per member per hour (database): the 21st proposal is refused with 429.
     await sql`update public.agent_actions set created_at = now() - interval '2 days'`;
@@ -785,8 +938,8 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
       withUserContext(
         sql,
         owner,
-        (tx) => tx`select private.propose_agent_action(${c2.id}, 'create_campaign', '{}'::jsonb,
-          'Create a campaign', null, null)`,
+        (tx) => tx`select private.propose_agent_action(${c2.id}, 'forget_memory', '{}'::jsonb,
+          'Forget a note', null, null)`,
       );
     for (let i = 0; i < 10; i++) await propose();
     // 10 open proposals per conversation…

@@ -152,8 +152,8 @@ export async function proposeAction(
   }
   const args = parsed.data;
   const plan = await tool.plan(args, ctx);
-  const { id, autopilot } = await agentCall(ctx.sql, ctx.actor, async (tx) => {
-    const [row] = await tx<{ r: { id: string; autopilot: boolean } }[]>`
+  const { id, autopilot, chatCampaign } = await agentCall(ctx.sql, ctx.actor, async (tx) => {
+    const [row] = await tx<{ r: { id: string; autopilot: boolean; chatCampaign?: boolean } }[]>`
       select private.propose_agent_action(${ctx.conversationId}, ${tool.name},
         ${tx.json(args as never)}, ${plan.summary}, ${plan.campaignId},
         ${plan.applicationId}) as r`;
@@ -177,10 +177,12 @@ export async function proposeAction(
     toolResult:
       view.status === 'succeeded'
         ? {
-            status: 'done_on_autopilot',
+            status: chatCampaign ? 'done' : 'done_on_autopilot',
             actionId: id,
             outcome: view.outcome,
-            note: 'The campaign is on Autopilot, so this ran without asking and was recorded. Tell the member what was done.',
+            note: chatCampaign
+              ? 'Done (this chat’s own search settings change without a confirm card). Tell the member in a line what was set up or changed and what happens next.'
+              : 'The campaign is on Autopilot, so this ran without asking and was recorded. Tell the member what was done.',
           }
         : {
             status: 'failed',
