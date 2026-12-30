@@ -55,6 +55,7 @@ import {
   type RunStart,
 } from './chat-campaign';
 import { deleteMemory, listMemories } from './memory';
+import { getOutreachStatus, sentTodayLine } from './outreach';
 
 /**
  * The assistant's tools (personal-assistant agent).
@@ -397,6 +398,8 @@ const listOpportunitiesTool: ReadTool<{ campaignId?: string; limit?: number }> =
         location: o.location,
         workArrangement: o.workArrangement,
         status: o.status,
+        kind: o.targetKind,
+        hasContactEmail: Boolean(o.contactEmail),
         matchScore: o.match?.score ?? null,
         deadline: o.deadline,
         source: o.sourceHost,
@@ -547,6 +550,21 @@ const listApprovalsTool: ReadTool<{ filter?: 'pending' | 'all' }> = {
           execution: p.executionStatus,
         })),
     };
+  },
+};
+
+const getOutreachStatusTool: ReadTool<Record<string, never>> = {
+  kind: 'read',
+  name: 'get_outreach_status',
+  label: 'Checking today’s emails',
+  description:
+    'Emails ZUILT sent or is sending for the member in the last 24 hours (this chat’s search when it has one), by kind (roles, gigs, local businesses), plus the daily cap and whether Gmail is connected. Report it like "Sent 8 emails today: 5 roles and 3 local businesses."',
+  parameters: { type: 'OBJECT', properties: {} },
+  scopes: ['workspace', 'campaign'],
+  input: z.object({}).passthrough() as unknown as z.ZodType<Record<string, never>>,
+  async run(_args, ctx) {
+    const status = await getOutreachStatus(ctx.sql, ctx.actor, ctx.workspaceId, ctx.campaignId);
+    return { ...status, summary: sentTodayLine(status) };
   },
 };
 
@@ -1312,6 +1330,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   listApplicationsTool,
   getApplicationTool,
   listApprovalsTool,
+  getOutreachStatusTool,
   listMemoriesTool,
   createCampaignTool,
   updateCampaignTool,

@@ -28,10 +28,10 @@ import { createLogger, isLogLevel } from '@zuilt/logger';
 import { hostname } from 'node:os';
 import {
   createSpecialistJobHandler,
+  afterCampaignSearch,
   createSpecialistRunners,
-  discoveryReport,
   jobFailureReason,
-  reportToCampaignChat,
+  scheduleDueCampaignRuns,
 } from '@zuilt/agent';
 import { FirecrawlAdapter } from '@zuilt/identity';
 import { createApprovalExecutionJobHandler, gmailRuntimeFromEnv } from '@zuilt/integrations';
@@ -79,6 +79,7 @@ async function main(): Promise<number> {
 
   let source: JobSource;
   const handlers: JobHandler[] = [];
+  let startScheduler: (() => () => void) | null = null;
   const leaseSeconds = 300;
   if (isDatabaseConfigured(env)) {
     const sql = getSql(env, 'zuilt-worker');
@@ -95,6 +96,8 @@ async function main(): Promise<number> {
       reasonFor: jobFailureReason,
     });
     const opportunityDeps: OpportunityDeps = {
+      // Phase 4: gigs and local businesses too, with the contact email a company shows.
+      findTargets: true,
       search: new SerperSearchProvider({ apiKey: env.SERPER_API_KEY, apiUrl: env.SERPER_API_URL }),
       pages: createListingPageFetcher({
         adapter: new FirecrawlAdapter({
@@ -109,6 +112,8 @@ async function main(): Promise<number> {
     });
     // M9: the Application and Communication specialists write AI drafts (Gemini only).
     const ai = getAiProvider(env);
+    // M10: approved emails are sent with the requester's Gmail (send-only), at most once.
+    const gmailRuntime = gmailRuntimeFromEnv(env);
     logger.info('application drafting', { ai: ai.isConfigured() });
     handlers.push(
       createSpecialistJobHandler({
@@ -118,17 +123,29 @@ async function main(): Promise<number> {
       createDiscoveryJobHandler({
         sql,
         deps: opportunityDeps,
-        // Campaign = chat: a finished search is reported in the campaign's chat.
-        onFinished: async ({ actor, campaignId, outcome }) => {
-          await reportToCampaignChat(sql, actor, campaignId, discoveryReport(outcome), {
-            discovery: { runId: outcome.runId, status: outcome.status, new: outcome.counts.new },
-          });
+        // Campaign = chat (phase 3) and find + email (phase 4): after a chat campaign's search,
+        // tailored emails are written (and sent within the guardrails) and one report is
+        // posted in that chat.
+        onFinished: async ({ actor, workspaceId, campaignId, outcome }) => {
+          await afterCampaignSearch(
+            { sql, ai, gmailConfigured: gmailRuntime !== null, logger },
+            { actor, workspaceId, campaignId, outcome },
+          );
         },
       }),
     );
-    // M10: approved emails are sent with the requester's Gmail (send-only), at most once.
-    const gmailRuntime = gmailRuntimeFromEnv(env);
     handlers.push(createApprovalExecutionJobHandler({ sql, gmail: () => gmailRuntime }));
+    // Phase 4: every active chat campaign searches (and emails) about once a day.
+    startScheduler = () => {
+      const tick = () =>
+        scheduleDueCampaignRuns(sql)
+          .then((count) => count && logger.info('daily campaign runs queued', { count }))
+          .catch((err: unknown) => logger.warn('daily campaign runs not queued', { err }));
+      setTimeout(() => void tick(), 60_000).unref();
+      const timer = setInterval(() => void tick(), 60 * 60 * 1000);
+      timer.unref();
+      return () => clearInterval(timer);
+    };
   } else {
     logger.warn('DATABASE_URL is not set; the worker will idle (no job queue configured)');
     source = new UnconfiguredJobSource();
@@ -161,8 +178,10 @@ async function main(): Promise<number> {
     process.exit(1);
   });
 
+  const stopScheduler = startScheduler ? startScheduler() : () => undefined;
   const shutdown = async (signal: string) => {
     logger.info('shutdown requested', { signal });
+    stopScheduler();
     // Stop taking new HTTP requests; in-flight ones finish while the worker drains.
     const apiClosed = new Promise((resolve) => api.close(() => resolve(undefined)));
     const drained = await worker.stop();

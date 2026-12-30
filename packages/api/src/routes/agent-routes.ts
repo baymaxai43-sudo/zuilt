@@ -12,6 +12,9 @@ import {
   deleteMemory,
   getConversation,
   getConversationExtras,
+  getOutreachSettings,
+  outreachSettingsInput,
+  updateOutreachSettings,
   listMemories,
   runAssistantTurn,
   runningTurns,
@@ -308,6 +311,19 @@ export function createAgentRoutes(services: ApiServices) {
       return {
         data: { briefing: await buildBriefing(sql, actor, workspaceId, campaignId ?? null) },
       };
+    }),
+
+    getOutreachSettings: route<WsParams>(async (ctx) => {
+      const { actor, sql, workspaceId } = await scope(ctx);
+      return { data: { settings: await getOutreachSettings(sql, actor, workspaceId) } };
+    }),
+
+    updateOutreachSettings: route<WsParams>(async (ctx) => {
+      const { actor, sql, workspaceId } = await scope(ctx);
+      const input = await readJson(ctx.request, outreachSettingsInput);
+      const settings = await updateOutreachSettings(sql, actor, workspaceId, input);
+      ctx.logger.info('outreach settings changed', { workspaceId });
+      return { data: { settings } };
     }),
 
     listAgentMemories: route<WsParams>(async (ctx) => {

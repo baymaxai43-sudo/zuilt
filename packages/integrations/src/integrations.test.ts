@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeApprovalEmail, splitSubject } from './compose';
+import { composeApprovalEmail, OPT_OUT_LINE, splitSubject } from './compose';
 import { classifyGmailResponse, classifyNetworkError, GmailClient, GmailSendError } from './gmail';
 import { createPkcePair, GoogleOAuthClient, GoogleOAuthError, pkceChallenge } from './google-oauth';
 import {
@@ -226,7 +226,7 @@ describe('composing the approved email', () => {
       ],
     });
     expect(email.subject).toBe('Frontend Engineer at Acme');
-    expect(email.text).toBe(body.replace(/^Subject: .*\n\n/, ''));
+    expect(email.text).toBe(`${body.replace(/^Subject: .*\n\n/, '')}\n\n--\n${OPT_OUT_LINE}`);
     expect(splitSubject('No subject here').subject).toBeNull();
   });
 

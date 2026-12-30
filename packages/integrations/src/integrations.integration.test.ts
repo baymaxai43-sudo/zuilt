@@ -42,6 +42,7 @@ import {
   getGmailIntegration,
   startGmailConnection,
 } from './connections';
+import { OPT_OUT_LINE } from './compose';
 import { refreshTokenAad, TokenCipher } from './crypto';
 import { createApprovalExecutionJobHandler } from './execution';
 import { sha256Hex } from './google-oauth';
@@ -166,6 +167,9 @@ describe.skipIf(!baseUrl)('M10 integrations and durable execution (TEST_DATABASE
   beforeAll(async () => {
     db = await createTestDatabase(baseUrl!, 'integrations');
     sql = db.sql;
+    // This suite tests M10 execution with many emails to one company; the phase 4 email
+    // guardrails (cap, one per company, no repeats) have their own suite.
+    await sql`alter table public.approvals disable trigger approvals_email_guardrails`;
     owner = actor(await insertAuthUser(sql, { email: 'owner@m10.test', displayName: 'Ada' }));
     admin = actor(await insertAuthUser(sql, { email: 'admin@m10.test' }));
     member = actor(await insertAuthUser(sql, { email: 'member@m10.test' }));
@@ -384,7 +388,10 @@ describe.skipIf(!baseUrl)('M10 integrations and durable execution (TEST_DATABASE
     const email = google.sent.at(-1)!;
     expect(email.headers.to).toBe('Recruiter@Acme.com');
     expect(email.headers.subject).toBe('Frontend Engineer at Acme');
-    expect(email.text).toBe(outreachText(1).replace(/^Subject: .*\n\n/, ''));
+    // Exactly the approved text, then ZUILT's opt-out line (phase 4).
+    expect(email.text).toBe(
+      `${outreachText(1).replace(/^Subject: .*\n\n/, '')}\n\n--\n${OPT_OUT_LINE}`,
+    );
     expect(email.headers['message-id']).toBe(`<zuilt.${queued!.id}@zuilt.app>`);
 
     const done = await execution(pending.id);

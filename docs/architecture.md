@@ -1073,3 +1073,22 @@ boundary. If it recurs, the server log line `thread not loaded on the server` na
 - **Sidebar.** `GET …/agent/conversations` already returns `campaign {id, name, status}`; the web
   shows green (active or replying) / grey (paused) and a ⋯ menu using the existing rename (`PATCH`)
   and delete (`DELETE`) routes. Deleting a chat pauses its active campaign first.
+
+## 19. One-flow chat, phase 4: find and email (2026-12-30)
+
+- **Targets** (`packages/opportunities/src/contacts.ts`, `pipeline.ts`): `runDiscovery` takes
+  `targets: { location }` (set by the worker's `findTargets`). Extra gig query; Serper places
+  (`SearchProvider.places?`, optional) near the location; `target_kind` job/gig/business; contact
+  email only from fetched page text (`extractEmails`, `pickContactEmail`; same site as the company).
+- **Outreach** (`packages/agent/src/assistant/outreach.ts`): `runCampaignOutreach` ranks candidates,
+  skips contacted companies/addresses, creates the application, writes the grounded M9 outreach draft
+  and calls `requestApproval` (M9). Autopilot approval and sending stay in the database and the M10
+  queue; this module never sends. Without Gmail it stops at drafts.
+- **Guardrails in SQL** (trigger `approvals_email_guardrails` → `private.enforce_email_guardrails`):
+  daily limit per workspace (`workspaces.daily_email_cap`), one per company, no repeat addresses.
+  They hold for every caller (assistant, worker, API). The opt-out line is appended by
+  `composeApprovalEmail` (integrations) when the email is built for sending.
+- **Reporting**: the discovery job's `onFinished` hook → `afterCampaignSearch` posts one notice
+  (search + emails) in the campaign's chat; `get_outreach_status` tool + `sentTodayLine` for questions.
+- **Scheduling**: the worker ticks hourly `private.request_due_campaign_runs` (service role only):
+  active chat campaigns not run for 20 h get an M8 run as the chat's owner.

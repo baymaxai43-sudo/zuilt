@@ -301,6 +301,10 @@ export interface NormalizedListing {
   fetchedAt: string;
   urlKey: string;
   fingerprint: string | null;
+  /** Phase 4: what kind of target this is (default job), and a public contact email seen on a page. */
+  targetKind?: 'job' | 'gig' | 'business';
+  contactEmail?: string | null;
+  contactSourceUrl?: string | null;
 }
 
 export type InvalidReason =

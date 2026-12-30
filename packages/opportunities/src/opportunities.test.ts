@@ -22,7 +22,18 @@ import {
   type NormalizedListing,
 } from './normalize';
 import {
+  contactPageUrl,
+  cvLocation,
+  extractEmails,
+  listingKind,
+  normalizeBusiness,
+  pickContactEmail,
+  placesQuery,
+  siteKey,
+} from './contacts';
+import {
   buildDiscoveryQueries,
+  buildGigQuery,
   researchCompanies,
   runDiscovery,
   toResearchNotes,
@@ -32,6 +43,7 @@ import {
 import { SearchError, SerperSearchProvider, UnconfiguredSearchProvider } from './search';
 import {
   NO_PAGES,
+  simulatedPlace,
   simulatedResult,
   TestOnlyPageFetcher,
   TestOnlySimulatedSearchProvider,
@@ -671,5 +683,199 @@ describe('errors', () => {
       code: 'NOT_FOUND',
     });
     expect(fromOpportunityDbError(new Error('x'))).toBeNull();
+  });
+});
+
+describe('find targets (phase 4): contact emails, gigs and local businesses', () => {
+  it('extracts real public emails only, including simple obfuscation', () => {
+    expect(
+      extractEmails(
+        'Write to Careers@Acme.com or hello [at] acme [dot] com. noreply@acme.com, ' +
+          'logo@2x.png, user@example.com, 123456789@acme.com, info@acme.com.',
+      ),
+    ).toEqual(['careers@acme.com', 'hello@acme.com', 'info@acme.com']);
+    expect(extractEmails('no emails here')).toEqual([]);
+  });
+
+  it('picks the best mailbox on the company’s own site; no free-mail guesses without a site', () => {
+    const found = ['press@acme.com', 'info@acme.com', 'jobs@acme.com', 'ada@gmail.com'];
+    expect(pickContactEmail(found, 'https://www.acme.com/about')).toBe('jobs@acme.com');
+    expect(pickContactEmail(['hi@other.com'], 'https://acme.com')).toBeNull();
+    expect(pickContactEmail(['ada@gmail.com', 'team@acme.io'], null)).toBe('team@acme.io');
+    expect(pickContactEmail(['ada@gmail.com'], null)).toBeNull();
+    expect(siteKey('careers.acme.co.uk')).toBe('acme.co.uk');
+    expect(siteKey('www.jobs.acme.com')).toBe('acme.com');
+    expect(contactPageUrl('https://acme.com/about?x=1')).toBe('https://acme.com/contact');
+    expect(contactPageUrl('ftp://acme.com')).toBeNull();
+  });
+
+  it('tells gigs from jobs and builds the gig and places queries', () => {
+    expect(listingKind({ employmentType: 'contract', title: 'Developer' })).toBe('gig');
+    expect(listingKind({ employmentType: null, title: 'Freelance React developer' })).toBe('gig');
+    expect(listingKind({ employmentType: 'full_time', title: 'Frontend Engineer' } as never)).toBe(
+      'job',
+    );
+    expect(buildGigQuery('Frontend Developer', 'Lagos')).toBe(
+      'freelance Frontend Developer contract gig Lagos',
+    );
+    expect(buildGigQuery('Frontend Developer', null)).toBe(
+      'freelance Frontend Developer contract gig remote',
+    );
+    expect(placesQuery('Frontend Developer', null)).toBe('software companies');
+    expect(placesQuery('Brand Designer', null)).toBe('design agencies');
+    expect(placesQuery('Frontend Developer', 'Fintech')).toBe('Fintech companies');
+    expect(placesQuery('Baker', null)).toBe('Baker companies');
+  });
+
+  it('turns a place with a website into an open-application target; none without one', () => {
+    const at = new Date('2026-12-30T10:00:00Z');
+    const input = {
+      targetRole: 'Frontend Developer',
+      provider: 'serper',
+      searchQuery: 'q',
+      fetchedAt: at,
+    };
+    expect(normalizeBusiness(simulatedPlace({ title: 'Pixel Studio' }), input)).toBeNull();
+    const l = normalizeBusiness(
+      simulatedPlace({ title: 'Pixel Studio', website: 'https://pixelstudio.ng/' }),
+      input,
+    )!;
+    expect(l).toMatchObject({
+      title: 'Frontend Developer (open application)',
+      company: 'Pixel Studio',
+      verification: 'unverified',
+      verificationNote: 'business_directory',
+      location: '12 Admiralty Way, Lekki, Lagos',
+    });
+  });
+
+  it('location rule: CV location from contact, then preference, then the current job', () => {
+    const f = (category: string, value: Record<string, unknown>, rejected = false) => ({
+      category,
+      value,
+      rejected,
+    });
+    expect(
+      cvLocation([
+        f('experience', { current: true, location: 'Abuja' }),
+        f('employment_preference', { kind: 'location', value: 'Ibadan' }),
+        f('contact', { kind: 'location', value: 'Lagos' }),
+      ]),
+    ).toBe('Lagos');
+    expect(
+      cvLocation([
+        f('contact', { kind: 'location', value: 'Lagos' }, true),
+        f('experience', { current: true, location: 'Abuja' }),
+      ]),
+    ).toBe('Abuja');
+    expect(cvLocation([])).toBeNull();
+  });
+
+  it('Serper places: key in a header, location passed, places mapped; errors classified', async () => {
+    let seen: { url: string; body: Record<string, unknown>; key: string | null } | null = null;
+    const p = new SerperSearchProvider({
+      apiKey: 'secret-key-123',
+      apiUrl: 'https://google.serper.dev',
+      fetch: async (url, init) => {
+        seen = {
+          url,
+          body: JSON.parse(String(init?.body)),
+          key: new Headers(init?.headers).get('x-api-key'),
+        };
+        return new Response(
+          JSON.stringify({
+            places: [
+              {
+                title: 'Pixel Studio',
+                address: 'Lekki',
+                website: 'https://pixel.ng',
+                category: 'Agency',
+                position: 1,
+              },
+              { title: '', website: 'https://nameless.ng' },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    const out = await p.places('software companies', { location: 'Lagos', num: 50 });
+    expect(seen!.url).toBe('https://google.serper.dev/places');
+    expect(seen!.key).toBe('secret-key-123');
+    expect(seen!.body).toEqual({ q: 'software companies', num: 20, location: 'Lagos' });
+    expect(out.places).toEqual([
+      {
+        title: 'Pixel Studio',
+        address: 'Lekki',
+        website: 'https://pixel.ng',
+        category: 'Agency',
+        position: 1,
+      },
+    ]);
+    const limited = new SerperSearchProvider({
+      apiKey: 'k',
+      apiUrl: 'https://x.dev',
+      fetch: async () => new Response('slow down', { status: 429 }),
+    });
+    await expect(limited.places('x')).rejects.toMatchObject({ reason: 'search_rate_limited' });
+    const none = new SerperSearchProvider({ apiKey: undefined, apiUrl: 'https://x.dev' });
+    await expect(none.places('x')).rejects.toMatchObject({ reason: 'search_not_configured' });
+  });
+
+  it('discovery with targets: gig query, places near the location, emails only from opened pages', async () => {
+    const search = new TestOnlySimulatedSearchProvider(
+      (q) =>
+        q.startsWith('freelance')
+          ? [
+              simulatedResult({
+                url: 'https://gigs.example.net/react-contract',
+                title: 'Freelance React Developer at Gigly',
+              }),
+            ]
+          : [simulatedResult({ url: 'https://jobs.acme.com/1' })],
+      undefined,
+      () => [
+        simulatedPlace({ title: 'Pixel Studio', website: 'https://pixelstudio.ng' }),
+        simulatedPlace({ title: 'No Site Ltd', website: null }),
+      ],
+    );
+    const pixel = canonicalUrl('https://pixelstudio.ng').url;
+    const pages = new TestOnlyPageFetcher({
+      'https://jobs.acme.com/1': {
+        finalUrl: 'https://jobs.acme.com/1',
+        title: 'Frontend Developer at Acme',
+        text: 'Frontend Developer at Acme. React, TypeScript. Apply: careers@acme.com',
+      },
+      [pixel]: { finalUrl: pixel, title: 'Pixel Studio', text: 'We design products.' },
+      'https://pixelstudio.ng/contact': {
+        finalUrl: 'https://pixelstudio.ng/contact',
+        title: 'Contact',
+        text: 'Say hi: hello@pixelstudio.ng or noreply@pixelstudio.ng',
+      },
+    });
+    const writer = new MemoryWriter();
+    const out = await runDiscovery(bundle(), {
+      search,
+      pages,
+      writer,
+      targets: { location: 'Lagos' },
+      limits: { queries: 1, hostGapMs: 0 },
+    });
+    expect(search.placeQueries).toEqual([{ query: 'software companies', location: 'Lagos' }]);
+    expect(writer.runs[0]!.queries.at(-1)).toBe('software companies near Lagos');
+    const stored = [...writer.stored.values()];
+    const byCompany = new Map(stored.map((s) => [s.company, s]));
+    expect(byCompany.get('Acme')).toMatchObject({
+      targetKind: 'job',
+      contactEmail: 'careers@acme.com',
+    });
+    expect(byCompany.get('Pixel Studio')).toMatchObject({
+      targetKind: 'business',
+      contactEmail: 'hello@pixelstudio.ng',
+      contactSourceUrl: 'https://pixelstudio.ng/contact',
+      verification: 'verified',
+    });
+    expect(byCompany.has('No Site Ltd')).toBe(false);
+    expect(out.counts.new).toBeGreaterThanOrEqual(2);
   });
 });

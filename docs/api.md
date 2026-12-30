@@ -886,3 +886,16 @@ another method).
 - `GET …/agent/conversations/:conversationId` → `conversation.campaign` is set once the chat's search
   exists. Background search reports appear as `notice` messages with `payload.report: true`.
 - New error reasons: `409 conversation_has_campaign`, `409 campaign_already_linked`.
+
+## Changes on 2026-12-30 (one-flow chat, phase 4: find and email)
+
+- `GET /api/workspaces/:workspaceId/outreach-settings` (any member) →
+  `{ settings: { dailyEmailCap, canEditCap } }`.
+- `PATCH /api/workspaces/:workspaceId/outreach-settings` body `{ dailyEmailCap?: 1..100 }` (strict;
+  owner only, else `403`; invalid → `400`) → the same shape. Audited `workspace.email_cap_changed`.
+- Requesting an email approval (`POST …/applications/:id/approvals` with `send_email`, or an emailed
+  `submit_application`) can now answer `409 recipient_already_contacted`,
+  `409 company_already_contacted` or `429 daily_email_cap_reached`.
+- Search-report notices in a campaign chat carry `payload.outreach` (status, Gmail connected, up to
+  25 items: kind job/gig/business, company, address, status queued/awaiting_approval/drafted).
+- Opportunities carry `targetKind`, `contactEmail`, `contactSourceUrl` where the API returns them.

@@ -68,7 +68,7 @@ describe.skipIf(!baseUrl)('approval execution on the worker (TEST_DATABASE_URL)'
       insert into public.opportunities (
         workspace_id, campaign_id, title, company, application_url, source_url, source_host,
         source_provider, retrieved_via, verification, fetched_at, url_key, fingerprint
-      ) values (${ws}, ${campaign.id}, 'Frontend Engineer', 'Acme', ${url}, ${url}, 'jobs.acme.com',
+      ) values (${ws}, ${campaign.id}, 'Frontend Engineer', ${`Acme ${n}`}, ${url}, ${url}, 'jobs.acme.com',
         'serper', 'listing_page', 'verified', now(), ${`k${n}`}, ${`f${n}`}) returning id`;
     const app = await createApplication(sql, owner, ws, campaign.id, { opportunityId: opp!.id });
     await saveApplicationDocument(sql, owner, ws, app.id, {
@@ -77,7 +77,7 @@ describe.skipIf(!baseUrl)('approval execution on the worker (TEST_DATABASE_URL)'
     });
     const a = await requestApproval(sql, owner, ws, app.id, {
       actionType: 'send_email',
-      destination: `hr${n}@acme.com`,
+      destination: `hr@acme${n}.com`,
     });
     await decideApproval(sql, owner, ws, a.id, { decision: 'approve' });
     return a.id;

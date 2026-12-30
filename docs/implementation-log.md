@@ -22,8 +22,9 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 | Agent as a personal assistant (PA)        | Done                        | PR #16 (`500ec06`) |
 | One-flow chat, phase 1 (speed, chat, nav) | Done                        | PR #19 (`1930b05`) |
 | One-flow chat, phase 2 (CV in the chat)   | Done                        | PR #20 (`ab81dda`) |
-| One-flow chat, phase 3 (campaign = chat)  | **This PR**                 | —                  |
-| One-flow chat, phases 4–5                 | Next                        | —                  |
+| One-flow chat, phase 3 (campaign = chat)  | Done                        | PR #21 (`ec5b564`) |
+| One-flow chat, phase 4 (find and email)   | **This PR**                 | —                  |
+| One-flow chat, phases 5–6                 | Next                        | —                  |
 | M11 Credits, plans and payments           | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
@@ -66,6 +67,68 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-30 — One-flow chat, phase 4: find and email
+
+**Why (owner, agreed upgrade spec §6–§7):** a chat's search should not stop at a list. ZUILT finds
+jobs, gigs and local businesses, keeps the public contact email each company shows, writes a
+tailored email per target and sends it from the member's Gmail, inside fixed guardrails, then says
+what it did in the chat ("Sent 8 emails today: 5 roles and 3 local businesses").
+
+**What happens now:**
+
+- **Find targets.** A chat campaign's search (worker `findTargets: true`) also runs one gig query
+  (`buildGigQuery`) and, when a location is known, a Serper **places** search
+  (`SerperSearchProvider.places`, `POST /places`) for local businesses in a sector that fits the role
+  (`placesQuery`). Each listing is tagged `job` or `gig` (`listingKind`); a business with a website is
+  an "open application" target (`normalizeBusiness`). Location rule: the chat's location wins, else
+  the CV city (`cvLocation`), none for remote-only.
+- **Contact emails only from opened pages.** `extractEmails` + `pickContactEmail` read the listing
+  page ZUILT opened, or a business's own site and its `/contact` page (guarded fetcher / Firecrawl).
+  Same-site mailboxes only (careers/jobs/hr first, then hello/info); no-reply, example and file-name
+  addresses are dropped. Nothing is guessed.
+- **Email per target.** After the search, `afterCampaignSearch` → `runCampaignOutreach`: best fit
+  first (jobs and gigs by match score, then businesses), skip anything already contacted, start the
+  application, write a grounded M9 outreach draft (company page text as the description), then
+  request a `send_email` approval (M9). On an Autopilot campaign the database approves it and the
+  M10 queue sends it once; otherwise it waits for approval.
+- **Without Gmail:** drafts only (up to 10 per run) and the report asks the member to connect Gmail.
+  Missing AI/search keys are reported plainly ("isn't set up on this ZUILT server").
+- **Guardrails (database trigger, whatever asks):** at most the workspace's daily limit (default 20) email applications per 24 h, one email per company (name or company email domain), never the
+  same address twice; follow-ups exempt from the last two. The sender appends an opt-out line
+  (`OPT_OUT_LINE`) outside the approved text. Every run is audited (`campaign.outreach_run`).
+- **One report in the chat** combining the search and the emails; the assistant tool
+  `get_outreach_status` answers "what did you send today?" with `sentTodayLine`.
+- **Settings → Emails:** the guardrails, and the daily limit (owners change it, 1–100; others read
+  it). `GET`/`PATCH …/outreach-settings`.
+- **Daily searches:** the worker calls `private.request_due_campaign_runs` every hour; each active
+  chat campaign that has not run for 20 hours gets a run (within the M8 limits), as the chat's owner.
+
+**Database — `20270102000000_find_and_email.sql`:** `opportunities.target_kind`, `contact_email`,
+`contact_source_url` (`record_discovered_opportunity` re-created); `workspaces.daily_email_cap`
+(+ set by/at) and `private.set_workspace_email_cap` (owner, audited `workspace.email_cap_changed`);
+trigger `approvals_email_guardrails` (`private.enforce_email_guardrails`; reasons ZA409
+`recipient_already_contacted`, `company_already_contacted`, ZA429 `daily_email_cap_reached`);
+`private.record_outreach_run`; `private.request_due_campaign_runs` (service role only).
+
+**Changed:** `packages/opportunities/src/{contacts (new), search, pipeline, worker, normalize,
+service, testing}.ts`, `packages/agent/src/assistant/{outreach (new), chat-campaign, tools, prompt,
+index}.ts`, `packages/integrations/src/compose.ts` (opt-out line), `packages/applications/src/errors.ts`,
+`packages/api` (`outreach-settings` routes), `apps/worker/src/main.ts` (after-search hook, hourly
+scheduler), web `outreach-settings.tsx` (new) and Settings page, CI smoke (latest migration).
+
+**Tests:** new `outreach.integration.test.ts` (9: limit setting owner-only/validated/audited;
+guardrails — repeat address, same company by name and by email domain, daily limit; run without
+Gmail drafts + asks to connect and never re-drafts; Autopilot queues 1 role/1 gig/1 business and
+skips a second email to the same company; Ask first waits and the limit stops the next run; Gmail
+not configured counts as not connected; paused does nothing; after-search report in the chat;
+daily scheduler; grants), `outreach.test.ts` (5 pure), 7 new opportunities tests (emails,
+mailbox choice, gig/business kinds and queries, location rule, Serper places adapter, discovery with
+targets), API route test for outreach settings, web form test (3). M10/worker/e2e suites updated
+for the guardrails (distinct companies and domains) and the opt-out line.
+
+**Owner:** the migration is applied to the live project by Hark (owner pre-approved). Live checks
+with real Serper places, a real Gmail send and the model are in [deferred.md](deferred.md).
 
 ## 2026-12-30 — One-flow chat, phase 3: campaign = chat
 
