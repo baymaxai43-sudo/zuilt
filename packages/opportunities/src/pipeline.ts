@@ -18,6 +18,14 @@ import {
   type ListingPage,
   type NormalizedListing,
 } from './normalize';
+import {
+  contactPageUrl,
+  extractEmails,
+  listingKind,
+  normalizeBusiness,
+  pickContactEmail,
+  placesQuery,
+} from './contacts';
 import { SearchError, type SearchProvider, type SearchResult } from './search';
 
 /**
@@ -39,6 +47,10 @@ export const DISCOVERY_LIMITS = {
   researchCompanies: 5,
   researchNotes: 5,
   researchFreshDays: 14,
+  /** Phase 4 (find targets): one gig query, and local businesses from a places search. */
+  gigQueries: 1,
+  places: 8,
+  businessPageFetches: 8,
 } as const;
 
 export type DiscoveryLimits = { [K in keyof typeof DISCOVERY_LIMITS]: number };
@@ -113,6 +125,14 @@ export function buildDiscoveryQueries(
   );
 }
 
+/** The gig query (freelance / contract work for the role). */
+export function buildGigQuery(role: string, location: string | null): string {
+  return `freelance ${role.trim()} contract gig ${location?.trim() ?? 'remote'}`
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
 // ---------------------------------------------------------------------------
 // Discovery
 // ---------------------------------------------------------------------------
@@ -144,10 +164,19 @@ export interface DiscoveryWriter {
   ): Promise<void>;
 }
 
+/**
+ * Phase 4: also look for gigs and local businesses, and keep the contact email a company shows.
+ * `location` is the resolved search location (chat > CV city); null for remote-only searches.
+ */
+export interface TargetSearch {
+  location: string | null;
+}
+
 export interface DiscoveryDeps {
   search: SearchProvider;
   pages: ListingPageFetcher;
   writer: DiscoveryWriter;
+  targets?: TargetSearch;
   limits?: Partial<DiscoveryLimits>;
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
@@ -193,7 +222,26 @@ export async function runDiscovery(
   const campaign = bundle.campaign;
   const profile = buildMatchProfile(bundle);
   const vocabulary = skillVocabulary(bundle);
-  const queries = buildDiscoveryQueries(campaign, limits.queries);
+  const targets = deps.targets ?? null;
+  const searchCampaign =
+    targets?.location && !campaign.targetLocation
+      ? { ...campaign, targetLocation: targets.location }
+      : campaign;
+  const jobQueries = buildDiscoveryQueries(searchCampaign, limits.queries);
+  const gigQueries =
+    targets && limits.gigQueries > 0
+      ? [buildGigQuery(campaign.targetRole, targets.location)].filter(
+          (q) => !jobQueries.includes(q),
+        )
+      : [];
+  const placeQuery =
+    targets?.location && limits.places > 0 && deps.search.places
+      ? placesQuery(campaign.targetRole, campaign.targetIndustry)
+      : null;
+  const queries = [...jobQueries, ...gigQueries].slice(0, 4);
+  const recordedQueries = placeQuery
+    ? [...queries, `${placeQuery} near ${targets!.location}`.slice(0, 300)]
+    : queries;
   const counts = emptyCounts();
   const invalid = (reason: InvalidReason | string) => {
     counts.invalid += 1;
@@ -202,19 +250,19 @@ export async function runDiscovery(
   const top: DiscoveryOutcome['top'] = [];
 
   if (!deps.search.isConfigured()) {
-    const runId = await deps.writer.begin(deps.search.name, queries);
+    const runId = await deps.writer.begin(deps.search.name, recordedQueries);
     await deps.writer.finish(runId, 'not_configured', counts, 'search_not_configured');
     return {
       runId,
       status: 'not_configured',
       reason: 'search_not_configured',
-      queries,
+      queries: recordedQueries,
       counts,
       top,
     };
   }
 
-  const runId = await deps.writer.begin(deps.search.name, queries);
+  const runId = await deps.writer.begin(deps.search.name, recordedQueries);
 
   // 1. Search. One failing query does not stop the others.
   const found: { result: SearchResult; query: string; fetchedAt: Date }[] = [];
@@ -251,13 +299,13 @@ export async function runDiscovery(
       lastFailure = error.reason;
     }
   }
-  if (failures === queries.length) {
+  if (failures === queries.length && !placeQuery) {
     await deps.writer.finish(runId, 'failed', counts, lastFailure ?? 'search_failed');
     return {
       runId,
       status: 'failed',
       reason: lastFailure ?? 'search_failed',
-      queries,
+      queries: recordedQueries,
       counts,
       top,
     };
@@ -326,6 +374,17 @@ export async function runDiscovery(
       counts.excluded += 1;
       continue;
     }
+    if (targets) {
+      listing.targetKind = listingKind(listing);
+      // Only an address printed on the listing page ZUILT opened (never guessed).
+      if (page) {
+        const email = pickContactEmail(extractEmails(page.text), null);
+        if (email) {
+          listing.contactEmail = email;
+          listing.contactSourceUrl = listing.sourceUrl;
+        }
+      }
+    }
     const stored = await deps.writer.record(runId, listing);
     if (stored.status === 'duplicate') {
       counts.duplicates += 1;
@@ -342,9 +401,107 @@ export async function runDiscovery(
       verification: listing.verification,
     });
   }
+  // 3. Local businesses (phase 4): a places search near the location, then each business's
+  // own website (and its /contact page) for a public contact email.
+  if (placeQuery && deps.search.places) {
+    let places: Awaited<ReturnType<NonNullable<SearchProvider['places']>>> | null = null;
+    try {
+      places = await deps.search.places(placeQuery, {
+        location: targets!.location,
+        num: limits.places,
+        signal: deps.signal,
+      });
+    } catch (error) {
+      if (!(error instanceof SearchError)) throw error;
+      failures += 1;
+      lastFailure = error.reason;
+    }
+    let siteFetches = 0;
+    for (const place of places?.places.slice(0, limits.places) ?? []) {
+      deps.signal?.throwIfAborted();
+      counts.resultsFound += 1;
+      if (isExcludedCompany(place.title, profile.excludedCompanies)) {
+        counts.excluded += 1;
+        continue;
+      }
+      const listing = normalizeBusiness(place, {
+        targetRole: campaign.targetRole,
+        provider: deps.search.name,
+        searchQuery: placeQuery,
+        fetchedAt: places!.fetchedAt,
+      });
+      if (!listing) {
+        invalid('no_website');
+        continue;
+      }
+      listing.targetKind = 'business';
+      if (deps.pages.configured) {
+        for (const url of [listing.sourceUrl, contactPageUrl(listing.sourceUrl)]) {
+          if (!url || listing.contactEmail || siteFetches >= limits.businessPageFetches) break;
+          siteFetches += 1;
+          const host = canonicalUrl(url).host;
+          const wait = (lastHit.get(host) ?? -Infinity) + limits.hostGapMs - now();
+          if (wait > 0) await sleep(wait);
+          lastHit.set(host, now());
+          try {
+            const site = await deps.pages.fetch(url);
+            if (url === listing.sourceUrl) {
+              listing.verification = 'verified';
+              listing.verificationNote = null;
+              listing.retrievedVia = 'listing_page';
+              if (!listing.description && site.text.trim()) {
+                listing.description = site.text.replace(/\s+/g, ' ').trim().slice(0, 1200);
+              }
+            }
+            const email = pickContactEmail(extractEmails(site.text), listing.sourceUrl);
+            if (email) {
+              listing.contactEmail = email;
+              listing.contactSourceUrl = site.finalUrl || url;
+            }
+          } catch (error) {
+            if (!(error instanceof PortfolioFetchError)) throw error;
+          }
+        }
+      }
+      const stored = await deps.writer.record(runId, listing);
+      if (stored.status === 'duplicate') {
+        counts.duplicates += 1;
+        continue;
+      }
+      counts.new += 1;
+      const match = scoreOpportunity(listing, profile);
+      await deps.writer.match(stored.id, match);
+      top.push({
+        id: stored.id,
+        title: listing.title,
+        company: listing.company,
+        score: match.score,
+        verification: listing.verification,
+      });
+    }
+    if (failures === queries.length + 1) {
+      await deps.writer.finish(runId, 'failed', counts, lastFailure ?? 'search_failed');
+      return {
+        runId,
+        status: 'failed',
+        reason: lastFailure ?? 'search_failed',
+        queries: recordedQueries,
+        counts,
+        top,
+      };
+    }
+  }
+
   top.sort((a, b) => b.score - a.score);
   await deps.writer.finish(runId, 'completed', counts, null);
-  return { runId, status: 'completed', reason: null, queries, counts, top: top.slice(0, 10) };
+  return {
+    runId,
+    status: 'completed',
+    reason: null,
+    queries: recordedQueries,
+    counts,
+    top: top.slice(0, 10),
+  };
 }
 
 // ---------------------------------------------------------------------------

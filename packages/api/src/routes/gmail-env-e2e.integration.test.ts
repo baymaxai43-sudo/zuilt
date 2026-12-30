@@ -125,7 +125,7 @@ describe.skipIf(!baseUrl)('Gmail end to end from env vars only (TEST_DATABASE_UR
       insert into public.opportunities (
         workspace_id, campaign_id, title, company, application_url, source_url, source_host,
         source_provider, retrieved_via, verification, fetched_at, url_key, fingerprint
-      ) values (${ws}, ${campaignId}, 'Frontend Engineer', 'Acme', ${url}, ${url}, 'jobs.acme.com',
+      ) values (${ws}, ${campaignId}, 'Frontend Engineer', ${`Acme ${n}`}, ${url}, ${url}, 'jobs.acme.com',
         'serper', 'listing_page', 'verified', now(), ${url}, ${url}) returning id`;
     const created = await call(
       browser,
@@ -139,7 +139,8 @@ describe.skipIf(!baseUrl)('Gmail end to end from env vars only (TEST_DATABASE_UR
     await call(browser, 'POST', `${appPath}/documents`, { kind: 'outreach_message', text });
     const asked = await call(browser, 'POST', `${appPath}/approvals`, {
       actionType: 'send_email',
-      destination: 'hr@acme.com',
+      // One email per company and no repeat recipients (phase 4 guardrails).
+      destination: `hr@acme${n}.com`,
     });
     expect(asked.status).toBe(201);
     const decided = await call(
@@ -201,7 +202,7 @@ describe.skipIf(!baseUrl)('Gmail end to end from env vars only (TEST_DATABASE_UR
     const first = await approvedEmail(owner, ws, 1);
     expect(await runJobs()).toBeGreaterThan(0);
     expect(google.sent).toHaveLength(1);
-    expect(google.sent[0]!.headers.to).toBe('hr@acme.com');
+    expect(google.sent[0]!.headers.to).toBe('hr@acme1.com');
     expect(google.sent[0]!.headers.subject).toBe('Frontend Engineer 1');
     expect(google.sent[0]!.text).toContain('I would love to help (1).');
     let detail = await call(owner, 'GET', first.appPath);

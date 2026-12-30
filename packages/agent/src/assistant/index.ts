@@ -4,6 +4,7 @@ export * from './chat-campaign';
 export * from './engine';
 export * from './extras';
 export * from './memory';
+export * from './outreach';
 export * from './prompt';
 export * from './reply';
 export * from './tools';

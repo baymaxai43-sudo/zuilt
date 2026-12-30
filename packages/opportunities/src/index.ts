@@ -1,4 +1,5 @@
 export * from './search';
+export * from './contacts';
 export * from './normalize';
 export * from './matching';
 export * from './pipeline';

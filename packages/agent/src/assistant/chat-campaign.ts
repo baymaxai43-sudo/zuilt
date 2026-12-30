@@ -1,8 +1,12 @@
 import type { CampaignView } from '@zuilt/campaigns';
 import type { Sql, UserActor } from '@zuilt/db';
 import { AppError } from '@zuilt/errors';
-import { getProfile, type FactView } from '@zuilt/identity';
-import { requestOpportunityDiscovery, type DiscoveryOutcome } from '@zuilt/opportunities';
+import { getProfile } from '@zuilt/identity';
+import {
+  cvLocation,
+  requestOpportunityDiscovery,
+  type DiscoveryOutcome,
+} from '@zuilt/opportunities';
 import { agentCall, appendMessage } from '../service';
 
 /**
@@ -11,32 +15,7 @@ import { agentCall, appendMessage } from '../service';
  * back in the same thread. These helpers are shared by the assistant's tools and the worker.
  */
 
-/** Where the member is, from their CV/profile: contact location, then preferred location, then current job. */
-export function cvLocation(
-  facts: Pick<FactView, 'category' | 'value' | 'rejected'>[],
-): string | null {
-  const live = facts.filter((f) => !f.rejected);
-  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null);
-  for (const f of live) {
-    if (f.category === 'contact' && f.value.kind === 'location') {
-      const t = text(f.value.value);
-      if (t) return t;
-    }
-  }
-  for (const f of live) {
-    if (f.category === 'employment_preference' && f.value.kind === 'location') {
-      const t = text(f.value.value);
-      if (t) return t;
-    }
-  }
-  for (const f of live) {
-    if (f.category === 'experience' && f.value.current === true) {
-      const t = text(f.value.location);
-      if (t) return t;
-    }
-  }
-  return null;
-}
+export { cvLocation };
 
 export type SearchLocation =
   | { kind: 'remote'; location: null }

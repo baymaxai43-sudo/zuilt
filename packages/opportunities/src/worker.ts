@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { AppError } from '@zuilt/errors';
 import { withUserContext, type Sql, type UserActor } from '@zuilt/db';
 import { getCampaignContext } from '@zuilt/campaigns';
+import { getProfile } from '@zuilt/identity';
+import { cvLocation } from './contacts';
 import type { EmploymentType, WorkArrangement } from '@zuilt/campaigns/model';
 import { mapOpportunityDbErrors } from './errors';
 import { buildMatchProfile, scoreOpportunity, type MatchResult } from './matching';
@@ -33,6 +35,11 @@ export interface LeasedJob {
 export interface OpportunityDeps {
   search: SearchProvider;
   pages: ListingPageFetcher;
+  /**
+   * Phase 4 (find and email): also look for gigs and local businesses and keep contact emails.
+   * Location rule: the campaign's (chat-stated) location, else the CV city; none for remote-only.
+   */
+  findTargets?: boolean;
   limits?: Partial<DiscoveryLimits>;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -100,9 +107,23 @@ export async function runCampaignDiscovery(
   signal?: AbortSignal,
 ): Promise<DiscoveryOutcome> {
   const bundle = await getCampaignContext(sql, actor, workspaceId, campaignId);
+  let targets: { location: string | null } | undefined;
+  if (deps.findTargets) {
+    const c = bundle.campaign;
+    const remote =
+      (c.workArrangements.length === 1 && c.workArrangements[0] === 'remote') ||
+      /^\s*(remote|anywhere|worldwide)\s*$/i.test(c.targetLocation ?? '');
+    let location = remote ? null : (c.targetLocation?.trim() ?? null);
+    if (!location && !remote) {
+      const profile = await getProfile(sql, actor, workspaceId).catch(() => null);
+      location = profile ? cvLocation(profile.facts) : null;
+    }
+    targets = { location };
+  }
   return runDiscovery(bundle, {
     search: deps.search,
     pages: deps.pages,
+    targets,
     writer: createLeaseDiscoveryWriter(sql, job),
     limits: deps.limits,
     sleep: deps.sleep,

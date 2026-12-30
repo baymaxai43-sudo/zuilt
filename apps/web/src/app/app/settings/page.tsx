@@ -14,9 +14,10 @@ import {
   RenameWorkspaceForm,
   TransferOwnershipForm,
 } from '@/components/settings-forms';
-import type { MemoryView } from '@zuilt/agent';
+import type { MemoryView, OutreachSettings } from '@zuilt/agent';
 import { SettingsTabs } from '@/components/app-shell';
 import { AssistantMemorySettings } from '@/components/assistant-memory';
+import { OutreachSettingsForm } from '@/components/outreach-settings';
 import { Alert, Card, PageHeader } from '@/components/ui';
 import { backendData } from '@/lib/server/backend';
 import { requireAppViewer } from '@/lib/server/viewer';
@@ -36,11 +37,14 @@ export default async function WorkspaceSettingsPage() {
   const viewer = await requireAppViewer('/app/settings');
   const { active } = viewer;
   const ws = `/api/workspaces/${active.workspaceId}`;
-  const [{ workspace, details: dates }, { members }, memories] = await Promise.all([
+  const [{ workspace, details: dates }, { members }, memories, outreach] = await Promise.all([
     backendData<{ workspace: Membership; details: { createdAt: string; updatedAt: string } }>(ws),
     backendData<{ members: WorkspaceMember[] }>(`${ws}/members`),
     backendData<{ memories: MemoryView[] }>(`${ws}/agent/memories`)
       .then((r) => r.memories)
+      .catch(() => null),
+    backendData<{ settings: OutreachSettings }>(`${ws}/outreach-settings`)
+      .then((r) => r.settings)
       .catch(() => null),
   ]);
   const details = { name: workspace.name, slug: workspace.slug, createdAt: dates.createdAt };
@@ -69,6 +73,21 @@ export default async function WorkspaceSettingsPage() {
         }
       />
       <SettingsTabs current="workspace" />
+
+      <Card>
+        <h2 id="emails" className="text-base font-semibold tracking-tight text-ink sm:text-lg">
+          Emails
+        </h2>
+        <p className="mb-4 mt-1 text-sm text-muted">
+          ZUILT writes a tailored email to each company it finds and sends it from your Gmail
+          (Settings → Integrations). These limits always apply.
+        </p>
+        {outreach ? (
+          <OutreachSettingsForm workspaceId={active.workspaceId} initial={outreach} />
+        ) : (
+          <Alert tone="info">Email settings could not be loaded right now.</Alert>
+        )}
+      </Card>
 
       <Card>
         <h2

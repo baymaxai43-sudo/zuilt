@@ -7,14 +7,23 @@
 import { PortfolioFetchError } from '@zuilt/identity';
 import type { ListingPageFetcher } from './pipeline';
 import type { ListingPage } from './normalize';
-import { SearchError, type SearchProvider, type SearchResponse, type SearchResult } from './search';
+import {
+  SearchError,
+  type PlaceResult,
+  type PlacesResponse,
+  type SearchProvider,
+  type SearchResponse,
+  type SearchResult,
+} from './search';
 
 export class TestOnlySimulatedSearchProvider implements SearchProvider {
   readonly name = 'serper';
   readonly queries: string[] = [];
+  readonly placeQueries: { query: string; location: string | null }[] = [];
   constructor(
     private readonly answer: (query: string) => SearchResult[] | SearchError,
     private readonly now: () => Date = () => new Date(),
+    private readonly placesAnswer: (query: string) => PlaceResult[] | SearchError = () => [],
   ) {}
   isConfigured() {
     return true;
@@ -25,7 +34,21 @@ export class TestOnlySimulatedSearchProvider implements SearchProvider {
     if (out instanceof SearchError) throw out;
     return { results: out, fetchedAt: this.now() };
   }
+  async places(query: string, options: { location?: string | null } = {}): Promise<PlacesResponse> {
+    this.placeQueries.push({ query, location: options.location ?? null });
+    const out = this.placesAnswer(query);
+    if (out instanceof SearchError) throw out;
+    return { places: out, fetchedAt: this.now() };
+  }
 }
+
+export const simulatedPlace = (over: Partial<PlaceResult> & { title: string }): PlaceResult => ({
+  address: '12 Admiralty Way, Lekki, Lagos',
+  website: null,
+  category: 'Software company',
+  position: 1,
+  ...over,
+});
 
 export const simulatedResult = (over: Partial<SearchResult> & { url: string }): SearchResult => ({
   title: 'Frontend Developer at Acme',

@@ -70,6 +70,9 @@ export interface OpportunityView {
   seenCount: number;
   sources: OpportunitySourceView[];
   status: OpportunityStatus;
+  /** Phase 4: job, gig or local business; the public contact email seen on its pages. */
+  targetKind: 'job' | 'gig' | 'business';
+  contactEmail: string | null;
   match: {
     score: number;
     method: 'rules';
@@ -138,6 +141,8 @@ interface OpportunityRow {
   match_method: 'rules' | null;
   match_explanation: MatchExplanation | null;
   matched_at: Date | null;
+  target_kind?: 'job' | 'gig' | 'business';
+  contact_email?: string | null;
 }
 
 interface SourceRow {
@@ -203,6 +208,8 @@ export function toOpportunity(r: OpportunityRow, sources: SourceRow[]): Opportun
       .filter((s) => s.opportunity_id === r.id)
       .map((s) => ({ url: s.url, provider: s.provider, fetchedAt: iso(s.fetched_at)! })),
     status: r.status,
+    targetKind: r.target_kind ?? 'job',
+    contactEmail: r.contact_email ?? null,
     match:
       r.match_score === null || r.match_explanation === null
         ? null

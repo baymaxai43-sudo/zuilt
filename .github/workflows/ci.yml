@@ -120,7 +120,7 @@ jobs:
           echo "$body" | grep -q '"status":"ok"' || { cat api.log; exit 1; }
           echo "$body" | grep -q '"service":"zuilt-api"' || { cat api.log; exit 1; }
           # Health reports the latest migration (one-flow phase 3).
-          echo "$body" | grep -q '"migration":"20270101000000"' || { cat api.log; exit 1; }
+          echo "$body" | grep -q '"migration":"20270102000000"' || { cat api.log; exit 1; }
           # Gmail is not configured in CI: health says so as a boolean (M10).
           echo "$body" | grep -q '"integrations":{"gmail":{"configured":false}}' || { cat api.log; exit 1; }
           curl -fsS http://localhost:4000/api/health | grep -q '"status":"ok"' || { cat api.log; exit 1; }

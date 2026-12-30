@@ -300,3 +300,13 @@ Kept current at every milestone (spec §19 rules 11 and 19).
 - **Phase 3:** a run's report goes to the chat of the member who asked; teammates' chats are not
   written to. Scheduled (automatic) re-runs are not added; a run happens when the campaign is set up,
   re-targeted, or the member says "search again".
+- **Phase 4 (find and email):** no live test with real Serper places, real company sites through
+  Firecrawl, the model writing the emails, or a real Gmail send of a find-and-email draft; covered by
+  injected fakes (simulated search/places/pages, scripted AI) and the M10 fake Google. The owner's
+  verification: say "find me … in Lagos" in a chat with Gmail connected and check Sent mail.
+- **Phase 4:** contact emails are taken only from the listing page and a business's home and
+  `/contact` pages (up to 8 site fetches per run); other pages (team, about) are not crawled.
+- **Phase 4:** a member's reply to an email (including "no thanks") is not read (send-only Gmail);
+  the opt-out is honoured by the no-repeat guardrail, never by reading replies.
+- **Phase 4:** the daily scheduler runs on the worker's clock (hourly tick, 20-hour gap); no per-member
+  time of day.

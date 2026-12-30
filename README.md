@@ -9,7 +9,7 @@
 AI career and opportunity automation platform. Tell ZUILT what you want to achieve; it understands your
 situation, asks for what is missing, plans the work, finds real opportunities and helps you pursue them.
 
-> **Status: in development — M1–M10 and the personal-assistant agent are merged; the one-flow chat upgrade (phases 1–3: speed, CV in chat, campaign = chat) is merged or in review; phases 4–5 next; next: M11 (credits, plans and payments).**
+> **Status: in development — M1–M10 and the personal-assistant agent are merged; the one-flow chat upgrade (phases 1–4: speed, CV in chat, campaign = chat, find and email) is merged or in review; phases 5–6 (Autopilot default, restyle) next; next: M11 (credits, plans and payments).**
 > Accounts (Supabase Auth), workspaces, invitations, the onboarding gate, the workspace switcher,
 > workspace settings and member management work (M1–M3). M4 adds the professional profile (facts with
 > source, confidence and verification status, review/correction), the CV library (private storage,

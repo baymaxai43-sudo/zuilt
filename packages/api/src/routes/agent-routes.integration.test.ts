@@ -316,4 +316,39 @@ describe.skipIf(!baseUrl)('agent routes (TEST_DATABASE_URL)', () => {
     expect(outside.status).toBe(404);
     ai = notConfigured;
   });
+  it('outreach settings: anyone in the workspace reads the daily limit; only the owner changes it', async () => {
+    const { ws, owner, member, outsider } = await team();
+    const w = { workspaceId: ws };
+    const read = await member.browser.call(routes.getOutreachSettings, { params: w });
+    expect(read.status).toBe(200);
+    expect(read.body.data.settings).toEqual({ dailyEmailCap: 20, canEditCap: false });
+    expect(
+      (
+        await member.browser.call(routes.updateOutreachSettings, {
+          method: 'PATCH',
+          params: w,
+          body: { dailyEmailCap: 5 },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await owner.browser.call(routes.updateOutreachSettings, {
+          method: 'PATCH',
+          params: w,
+          body: { dailyEmailCap: 0 },
+        })
+      ).status,
+    ).toBe(400);
+    const changed = await owner.browser.call(routes.updateOutreachSettings, {
+      method: 'PATCH',
+      params: w,
+      body: { dailyEmailCap: 8 },
+    });
+    expect(changed.status).toBe(200);
+    expect(changed.body.data.settings).toEqual({ dailyEmailCap: 8, canEditCap: true });
+    expect((await outsider.browser.call(routes.getOutreachSettings, { params: w })).status).toBe(
+      404,
+    );
+  });
 });

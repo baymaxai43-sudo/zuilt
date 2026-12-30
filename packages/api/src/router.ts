@@ -199,6 +199,9 @@ export const API_ROUTES: ReadonlyArray<readonly [HttpMethod, string, keyof Route
   // Personal assistant: briefing, memory, confirmable actions
   ['GET', '/api/workspaces/:workspaceId/agent/briefing', 'getAgentBriefing'],
   ['GET', '/api/workspaces/:workspaceId/agent/memories', 'listAgentMemories'],
+  // One-flow phase 4: Workspace Settings → Outreach (daily email cap).
+  ['GET', '/api/workspaces/:workspaceId/outreach-settings', 'getOutreachSettings'],
+  ['PATCH', '/api/workspaces/:workspaceId/outreach-settings', 'updateOutreachSettings'],
   ['POST', '/api/workspaces/:workspaceId/agent/memories', 'addAgentMemory'],
   ['DELETE', '/api/workspaces/:workspaceId/agent/memories', 'clearAgentMemories'],
   ['DELETE', '/api/workspaces/:workspaceId/agent/memories/:memoryId', 'deleteAgentMemory'],

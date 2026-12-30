@@ -13,7 +13,7 @@ pages' jobs went.
 - **Recent chats** — the member's own chats, newest first. Each chat is one search (campaign = chat).
   A green dot means its search is running (or a reply is being written), a grey dot means it is
   paused. Tap one to reopen it; the ⋯ menu renames or deletes it (deleting pauses its search).
-- **Settings** — workspace settings (name, members, assistant memory) and **Integrations** (Gmail).
+- **Settings** — workspace settings (name, members, emails and daily limit, assistant memory) and **Integrations** (Gmail).
 - **Billing** — plan status (early access: nothing is charged).
 - Workspace switcher, the signed-in email and Sign out.
 
@@ -68,6 +68,21 @@ with a "Try again" button — never an error page.
    matches: …").
 4. Tweaks go in the same chat ("only fintech", "Abuja instead", "search again", "pause", "resume").
    A different search is a new chat.
+
+## Find and email (phase 4)
+
+1. After each search (and about once a day after that), ZUILT looks at jobs, gigs and local
+   businesses near the member (chat location wins, else the CV's city) and keeps the public
+   contact email each company shows on its own pages. Nothing is guessed.
+2. For each company, best fit first, it writes a tailored email from the CV and the company's page.
+3. With Gmail connected the emails go out from the member's address (on Autopilot) or wait for
+   approval. Without Gmail they are drafted and the chat asks the member to connect Gmail.
+4. One report in the chat: "Found 4 new openings… Sending 3 emails from your Gmail now: 2 roles and
+   1 local business." Asking "what did you send today?" gets "Sent 8 emails today: 5 roles and 3
+   local businesses."
+
+Always: at most 20 emails a day (the owner changes this in **Settings → Emails**, 1–100), one email
+per company, never the same person twice, an opt-out line under every email, everything audited.
 
 ## Removed pages and where their jobs went
 

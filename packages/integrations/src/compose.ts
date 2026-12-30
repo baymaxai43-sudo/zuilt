@@ -25,6 +25,13 @@ export interface ComposedEmail {
   text: string;
 }
 
+/**
+ * Added by ZUILT under every outreach email (phase 4 guardrail). It is not part of the
+ * approved draft, so it can never be edited or left out.
+ */
+export const OPT_OUT_LINE =
+  'If you would rather not hear from me again, just reply "no thanks" and I won’t email you again.';
+
 const role = (i: ComposeInput) =>
   `${i.opportunityTitle?.trim() || 'the role'}${i.company?.trim() ? ` at ${i.company.trim()}` : ''}`;
 
@@ -52,7 +59,11 @@ export function composeApprovalEmail(input: ComposeInput): ComposedEmail {
       input.actionType === 'send_email'
         ? role(input)
         : `Following up on my application: ${role(input)}`;
-    return { subject: clip(subject ?? structured ?? fallback, 200), text };
+    const body =
+      input.actionType === 'send_email' && !text.includes(OPT_OUT_LINE)
+        ? `${text}\n\n--\n${OPT_OUT_LINE}`
+        : text;
+    return { subject: clip(subject ?? structured ?? fallback, 200), text: body };
   }
   if (input.actionType === 'submit_application') {
     const letter = byKind.get('cover_letter');

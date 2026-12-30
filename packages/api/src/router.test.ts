@@ -84,7 +84,7 @@ describe('API router', () => {
 
   it('keeps the contract: the 67 data routes served before the move plus 12 M9, 6 M10 and 9 assistant routes', () => {
     // Sign-up, sign-in and sign-out (3 routes) stay in the web app.
-    expect(API_ROUTES).toHaveLength(95);
+    expect(API_ROUTES).toHaveLength(97);
   });
 
   it('has no duplicate method + path pairs', () => {

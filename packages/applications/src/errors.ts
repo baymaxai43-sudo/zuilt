@@ -34,7 +34,12 @@ export type ApplicationErrorReason =
   | 'follow_up_not_found'
   | 'follow_up_closed'
   | 'follow_up_sending'
-  | 'invalid_follow_up';
+  | 'invalid_follow_up'
+  | 'recipient_already_contacted'
+  | 'company_already_contacted'
+  | 'daily_email_cap_reached'
+  | 'invalid_email_cap'
+  | 'invalid_outreach';
 
 const REASONS: Record<ApplicationErrorReason, { code: ErrorCode; message: string }> = {
   application_not_found: { code: 'NOT_FOUND', message: 'Application not found.' },
@@ -116,6 +121,28 @@ const REASONS: Record<ApplicationErrorReason, { code: ErrorCode; message: string
   follow_up_sending: {
     code: 'CONFLICT',
     message: 'This follow-up is being sent right now and can no longer be cancelled.',
+  },
+  recipient_already_contacted: {
+    code: 'CONFLICT',
+    message:
+      'This address has already been emailed from this workspace. ZUILT never emails the same person twice.',
+  },
+  company_already_contacted: {
+    code: 'CONFLICT',
+    message:
+      'This company has already been emailed for another application. ZUILT sends one email per company.',
+  },
+  daily_email_cap_reached: {
+    code: 'RATE_LIMITED',
+    message: 'Today’s email limit for this workspace is reached. More can go out tomorrow.',
+  },
+  invalid_email_cap: {
+    code: 'VALIDATION_ERROR',
+    message: 'The daily email limit must be between 1 and 100.',
+  },
+  invalid_outreach: {
+    code: 'VALIDATION_ERROR',
+    message: 'That outreach summary could not be saved.',
   },
   invalid_follow_up: {
     code: 'VALIDATION_ERROR',
