@@ -92,6 +92,7 @@ function bundle(over: Partial<CampaignContextBundle> = {}): CampaignContextBundl
         setBy: null,
         setAt: null,
       },
+      manualApproval: false,
       cvs: [],
     } as unknown as CampaignContextBundle['campaign'],
     context: [

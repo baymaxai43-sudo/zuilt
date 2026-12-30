@@ -251,6 +251,20 @@ describe('campaignRequiresApproval (spec §11, enforced from M9/M10)', () => {
   });
   const email = { type: 'send_email' as const, destination: 'hr@jobs.example.com' };
 
+  it('phase 5: the workspace manual-approval switch overrides Autopilot', () => {
+    const full = active(automation({ mode: 'full' } as never));
+    expect(approvalDecision(full, email)).toEqual({ required: false, reason: 'automation_full' });
+    expect(approvalDecision({ ...full, manualApproval: true }, email)).toEqual({
+      required: true,
+      reason: 'workspace_manual_approval',
+    });
+    expect(approvalDecision({ ...full, manualApproval: false }, email).required).toBe(false);
+    // A paused campaign still says why it asks first.
+    expect(
+      approvalDecision({ ...full, status: 'paused' as never, manualApproval: true }, email).reason,
+    ).toBe('campaign_not_active');
+  });
+
   it('asks for everything by default', () => {
     for (const type of [
       'send_email',

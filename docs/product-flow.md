@@ -84,6 +84,17 @@ with a "Try again" button — never an error page.
 Always: at most 20 emails a day (the owner changes this in **Settings → Emails**, 1–100), one email
 per company, never the same person twice, an opt-out line under every email, everything audited.
 
+## Autopilot and manual approval (phase 5)
+
+- **Autopilot is the default** for every new search: ZUILT sends the emails it writes, inside the
+  limits above.
+- **Settings → Emails → manual approval** (owners and admins): while it is on, each email appears in
+  the chat under the search report as a card with the draft and **Approve** / **Edit** / **Not
+  now**. Approve sends it once from Gmail; Edit lets the member change the text, then sends the
+  edited version; Not now skips it (nothing is sent).
+- Turning manual approval off returns each search to its own mode (Autopilot unless the member chose
+  Ask first for it). Emails queued but not yet sent when it is turned on wait for a person.
+
 ## Removed pages and where their jobs went
 
 | Old page                       | Old URL now goes to          | Where the job happens now                                            |

@@ -21,6 +21,7 @@ import type {
 import { api, firstError, streamApi } from '@/lib/client/api';
 import { attachCv, attachedCvMessage, CV_ACCEPT, cvFileProblem } from '@/lib/client/cv-upload';
 import { ActionCard, applyStreamEvent, emptyLive, type LiveReply } from './agent-assistant';
+import { EmailDraftCard, pendingOutreachItems } from './email-draft-card';
 import { ChatMarkdown } from './chat-markdown';
 import { announceChatsChanged } from './recent-chats';
 import { Button, Icon, Spinner } from './ui';
@@ -679,6 +680,14 @@ export function AgentChat({
                 ) : (
                   <div className="flex flex-col gap-3">
                     <AssistantText m={m} />
+                    {pendingOutreachItems(m.payload).map((item) => (
+                      <EmailDraftCard
+                        key={item.approvalId}
+                        item={item}
+                        workspaceId={workspaceId}
+                        onChanged={onChanged}
+                      />
+                    ))}
                     {idsOf(m).map((id) => {
                       const action = actionsById.get(id);
                       return action ? (

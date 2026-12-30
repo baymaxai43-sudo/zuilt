@@ -64,7 +64,7 @@ export const AUTOMATION_MODE_COPY: Record<AutomationMode, { label: string; descr
     approval_required: {
       label: 'Ask first',
       description:
-        'Ask before every external action. ZUILT prepares emails and applications, but nothing is sent or submitted until you approve it. Recommended.',
+        'Ask before every external action. ZUILT prepares emails and applications, but nothing is sent or submitted until you approve it.',
     },
     limited: {
       label: 'Autopilot within limits',
@@ -212,7 +212,8 @@ export type ApprovalReason =
   | 'usage_unknown'
   | 'daily_cap_reached'
   | 'automation_limited'
-  | 'automation_full';
+  | 'automation_full'
+  | 'workspace_manual_approval';
 
 /**
  * Whether an external action on this campaign needs the user's explicit approval
@@ -228,6 +229,11 @@ export function approvalDecision(
       CampaignAutomation,
       'mode' | 'dailyCap' | 'allowedActions' | 'allowedDestinations'
     >;
+    /**
+     * Phase 5: the workspace's manual-approval switch. When on, every external action asks
+     * first, whatever the campaign's own mode (mirrors private.approval_decision).
+     */
+    manualApproval?: boolean;
   },
   action: ExternalAction,
   usage?: { externalActionsToday: number },
@@ -237,6 +243,7 @@ export function approvalDecision(
   if (!(EXTERNAL_ACTION_TYPES as readonly string[]).includes(action.type)) {
     return { required: true, reason: 'action_not_allowed' };
   }
+  if (campaign.manualApproval) return { required: true, reason: 'workspace_manual_approval' };
   if (a.mode === 'full') return { required: false, reason: 'automation_full' };
   if (a.mode !== 'limited') return { required: true, reason: 'approval_mode' };
   if (!a.allowedActions.includes(action.type))

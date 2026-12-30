@@ -35,6 +35,9 @@ describe.skipIf(!baseUrl)('Gmail end to end from env vars only (TEST_DATABASE_UR
 
   beforeAll(async () => {
     db = await createTestDatabase(baseUrl!, 'gmaile2e');
+    // This suite covers Ask first and explicit Autopilot; new campaigns start on Autopilot
+    // (phase 5), which has its own suite.
+    await db.sql`alter table public.campaigns disable trigger campaigns_autopilot_default`;
     auth = new FakeAuth(() => db.sql);
 
     for (const k of Object.keys(process.env)) {

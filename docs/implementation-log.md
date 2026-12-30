@@ -4,28 +4,29 @@ Newest first. One entry per milestone (or significant change), listing exact fil
 
 ## Current status (resume here)
 
-| Milestone                                 | Status                      | Merged as          |
-| ----------------------------------------- | --------------------------- | ------------------ |
-| M1 Foundation and architecture            | Done                        | PR #1 (`3590fe0`)  |
-| M2 Authentication and workspace creation  | Done                        | PR #2 (`6444ad6`)  |
-| M3 Workspace management                   | Done                        | PR #3 (`7e6b4e6`)  |
-| M4 Professional identity and CV library   | Done (live checks deferred) | PR #4 (`80993d3`)  |
-| M5 Campaign management                    | Done (live checks deferred) | PR #5 (`e39fcf7`)  |
-| M6 Central agent and context intelligence | Done (live checks deferred) | PR #6 (squash)     |
-| M7 Agent orchestration                    | Done (live checks deferred) | PR #9 (squash)     |
-| M8 Opportunity discovery and research     | Done (live checks deferred) | PR #10 (squash)    |
-| Backend API on Rumpty (hosting refactor)  | Done                        | PR #12 (`26d0739`) |
-| Landing page and UI refresh               | Done                        | PR #13 (`aa270bd`) |
-| Agent chat redesign                       | Done                        | PR #14 (`3f3a674`) |
-| M9 Application intelligence and approvals | Done (live checks deferred) | PR #15 (`1649be7`) |
-| M10 Integrations and durable execution    | Done (live checks deferred) | PR #17 (`81f03fb`) |
-| Agent as a personal assistant (PA)        | Done                        | PR #16 (`500ec06`) |
-| One-flow chat, phase 1 (speed, chat, nav) | Done                        | PR #19 (`1930b05`) |
-| One-flow chat, phase 2 (CV in the chat)   | Done                        | PR #20 (`ab81dda`) |
-| One-flow chat, phase 3 (campaign = chat)  | Done                        | PR #21 (`ec5b564`) |
-| One-flow chat, phase 4 (find and email)   | **This PR**                 | —                  |
-| One-flow chat, phases 5–6                 | Next                        | —                  |
-| M11 Credits, plans and payments           | **Next**                    | —                  |
+| Milestone                                  | Status                      | Merged as          |
+| ------------------------------------------ | --------------------------- | ------------------ |
+| M1 Foundation and architecture             | Done                        | PR #1 (`3590fe0`)  |
+| M2 Authentication and workspace creation   | Done                        | PR #2 (`6444ad6`)  |
+| M3 Workspace management                    | Done                        | PR #3 (`7e6b4e6`)  |
+| M4 Professional identity and CV library    | Done (live checks deferred) | PR #4 (`80993d3`)  |
+| M5 Campaign management                     | Done (live checks deferred) | PR #5 (`e39fcf7`)  |
+| M6 Central agent and context intelligence  | Done (live checks deferred) | PR #6 (squash)     |
+| M7 Agent orchestration                     | Done (live checks deferred) | PR #9 (squash)     |
+| M8 Opportunity discovery and research      | Done (live checks deferred) | PR #10 (squash)    |
+| Backend API on Rumpty (hosting refactor)   | Done                        | PR #12 (`26d0739`) |
+| Landing page and UI refresh                | Done                        | PR #13 (`aa270bd`) |
+| Agent chat redesign                        | Done                        | PR #14 (`3f3a674`) |
+| M9 Application intelligence and approvals  | Done (live checks deferred) | PR #15 (`1649be7`) |
+| M10 Integrations and durable execution     | Done (live checks deferred) | PR #17 (`81f03fb`) |
+| Agent as a personal assistant (PA)         | Done                        | PR #16 (`500ec06`) |
+| One-flow chat, phase 1 (speed, chat, nav)  | Done                        | PR #19 (`1930b05`) |
+| One-flow chat, phase 2 (CV in the chat)    | Done                        | PR #20 (`ab81dda`) |
+| One-flow chat, phase 3 (campaign = chat)   | Done                        | PR #21 (`ec5b564`) |
+| One-flow chat, phase 4 (find and email)    | Done                        | PR #22 (`f8161b4`) |
+| One-flow chat, phase 5 (Autopilot default) | **This PR**                 | —                  |
+| One-flow chat, phase 6 (restyle)           | Next                        | —                  |
+| M11 Credits, plans and payments            | **Next**                    | —                  |
 
 From M7 on, another coding agent builds each milestone and opens the PR; Hark reviews and merges.
 Start with [AGENTS.md](../AGENTS.md), [spec.md](spec.md) §19 and [milestones.md](milestones.md).
@@ -67,6 +68,49 @@ M7/M8 are applied the Rumpty worker logs `poll failed` every poll), `NEXT_PUBLIC
 needs `NEXT_PUBLIC_API_URL`, `APP_URL`, `APP_ENV`, `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY` only; Rumpty
 needs `CORS_ALLOWED_ORIGINS` plus the database and provider keys (see README "Deploy"). See
 [deferred.md](deferred.md) for every deferred live test.
+
+## 2026-12-30 — One-flow chat, phase 5: Autopilot by default, manual approval switch
+
+**Why (owner, upgrade spec §7):** full Autopilot is the default; manual approval is one switch in
+Workspace Settings, and when it is on the email drafts appear in the chat with Approve / Edit.
+
+**What happens now:**
+
+- **New campaigns start on full Autopilot** (database trigger `campaigns_autopilot_default`: a
+  campaign inserted with the old default is set to `full`, set by the workspace owner, audited
+  `campaign.autopilot_default`). Asking for a mode at creation (including Ask first) replaces it
+  (`createCampaign` now always applies an explicit `automation`). Autopilot still only counts while
+  its setter is an owner/admin, and all phase 4 guardrails apply.
+- **Workspace Settings → Emails → manual approval switch** (owners and admins; audited
+  `workspace.manual_approval_changed`). While on, every external action in the workspace asks
+  first whatever the campaign's stored mode (`private.approval_decision` → reason
+  `workspace_manual_approval`; `approvalDecision`/`campaignRequiresApproval` mirror it through
+  `CampaignView.manualApproval`). The assistant's Autopilot for its own actions
+  (`propose_agent_action`) also asks; the chat's own search settings still run at once.
+- **Existing campaigns keep their stored mode.** The switch overrides them while it is on; turning
+  it off returns each campaign to its stored mode. Because M10 re-checks the decision at send time,
+  turning manual approval on also holds Autopilot emails that are queued but not yet sent (they go
+  back to a person).
+- **In the chat**, with manual approval on, the search report lists each email as a card: draft
+  (subject + body), **Approve** (M9 decision → M10 sends once), **Edit** (saves a new draft version,
+  which supersedes the old approval, asks again for the edited text and approves it), **Not now**
+  (cancels the approval; the company can be emailed later).
+
+**Database — `20270103000000_autopilot_default.sql`:** `workspaces.manual_approval` (+ set by/at),
+`private.set_workspace_manual_approval`, trigger `campaigns_autopilot_default`
+(`private.campaign_autopilot_default`), `private.approval_decision` and
+`private.propose_agent_action` re-created (one added check each).
+
+**Changed:** `packages/campaigns/src/{model,service}.ts`, `packages/agent/src/assistant/outreach.ts`
+(settings: `manualApproval`, `canEditManualApproval`; report copy), web `email-draft-card.tsx`
+(new), `outreach-settings.tsx` (switch), `agent.tsx` (cards under reports), `landing.tsx` (copy:
+Autopilot default), CI smoke (latest migration). Older suites that test Ask first disable the
+default trigger for their own throwaway database.
+
+**Tests:** Autopilot default on create (and Ask first on request, audited), manual switch
+(owner/admin only, audited, reason recorded on approvals, Approve path, off again), pure
+`approvalDecision` override, settings route (member 403, owner toggles), web switch + draft card
+helpers (8).
 
 ## 2026-12-30 — One-flow chat, phase 4: find and email
 
@@ -127,7 +171,7 @@ mailbox choice, gig/business kinds and queries, location rule, Serper places ada
 targets), API route test for outreach settings, web form test (3). M10/worker/e2e suites updated
 for the guardrails (distinct companies and domains) and the opt-out line.
 
-**Owner:** the migration is applied to the live project by Hark (owner pre-approved). Live checks
+**Owner:** migration applied live by Hark (owner pre-approved), PR #22 → `f8161b4`. Live checks
 with real Serper places, a real Gmail send and the model are in [deferred.md](deferred.md).
 
 ## 2026-12-30 — One-flow chat, phase 3: campaign = chat

@@ -149,6 +149,9 @@ describe.skipIf(!baseUrl)('personal assistant (TEST_DATABASE_URL)', () => {
 
   beforeAll(async () => {
     db = await createTestDatabase(baseUrl!, 'assistant');
+    // This suite covers Ask first and explicit Autopilot; new campaigns start on Autopilot
+    // (phase 5), which has its own suite.
+    await db.sql`alter table public.campaigns disable trigger campaigns_autopilot_default`;
     sql = db.sql;
     owner = actor(await insertAuthUser(sql, { email: 'owner@pa.test', displayName: 'Ada' }));
     admin = actor(await insertAuthUser(sql, { email: 'admin@pa.test' }));

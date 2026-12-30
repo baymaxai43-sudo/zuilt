@@ -1092,3 +1092,17 @@ boundary. If it recurs, the server log line `thread not loaded on the server` na
   (search + emails) in the campaign's chat; `get_outreach_status` tool + `sentTodayLine` for questions.
 - **Scheduling**: the worker ticks hourly `private.request_due_campaign_runs` (service role only):
   active chat campaigns not run for 20 h get an M8 run as the chat's owner.
+
+## 20. One-flow chat, phase 5: Autopilot default and manual approval (2026-12-30)
+
+- **Default**: trigger `campaigns_autopilot_default` (before insert) turns the column default
+  (`approval_required`, no setter) into `full` set by the workspace owner. An explicit mode from
+  `createCampaign` is applied right after (`set_campaign_automation`), so Ask first on request wins.
+- **Override**: `workspaces.manual_approval`. `private.approval_decision` checks it right after the
+  status/action checks, so M9 approval requests and the M10 send-time re-check agree.
+  `private.propose_agent_action` checks it for assistant Autopilot. In TypeScript,
+  `approvalDecision(campaign)` reads `campaign.manualApproval` (part of `CampaignView`).
+- **UI**: `EmailDraftCard` reads `payload.outreach.items` of a search-report notice (status
+  `awaiting_approval`), loads the application (`GET …/applications/:id`) and uses the M9 routes:
+  `POST …/approvals/:id/decision`, `POST …/approvals/:id/cancel`, and for Edit `POST
+…/applications/:id/documents` then `POST …/applications/:id/approvals`.

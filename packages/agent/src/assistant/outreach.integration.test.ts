@@ -11,10 +11,17 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TestOnlyScriptedAiProvider } from '@zuilt/ai/testing';
-import { createApplication, requestApproval, saveApplicationDocument } from '@zuilt/applications';
+import {
+  createApplication,
+  decideApproval,
+  requestApproval,
+  saveApplicationDocument,
+} from '@zuilt/applications';
 import {
   automationInput,
+  campaignRequiresApproval,
   createCampaign,
+  getCampaign,
   createCampaignInput,
   setCampaignAutomation,
 } from '@zuilt/campaigns';
@@ -164,6 +171,8 @@ describe.skipIf(!baseUrl)('find and email (TEST_DATABASE_URL)', () => {
     expect(await getOutreachSettings(sql, owner, ws)).toEqual({
       dailyEmailCap: 20,
       canEditCap: true,
+      manualApproval: false,
+      canEditManualApproval: true,
     });
     expect((await getOutreachSettings(sql, admin, ws)).canEditCap).toBe(false);
     await expect(updateOutreachSettings(sql, admin, ws, { dailyEmailCap: 5 })).rejects.toBeTruthy();
@@ -379,6 +388,75 @@ describe.skipIf(!baseUrl)('find and email (TEST_DATABASE_URL)', () => {
     const last = msgs.at(-1)!;
     expect(last.content).toContain('Connect Gmail');
     expect(JSON.stringify(last.payload)).toContain('"outreach"');
+  });
+
+  it('phase 5: new campaigns start on Autopilot and their emails go out without asking', async () => {
+    await setGmail('connected');
+    const campaign = await createCampaign(
+      sql,
+      owner,
+      ws,
+      createCampaignInput.parse({ name: `Auto ${++seq}`, targetRole: 'Frontend Developer' }),
+    );
+    expect(campaign.automation).toMatchObject({ mode: 'full', setBy: owner.userId });
+    expect(campaign.manualApproval).toBe(false);
+    await target(campaign.id, 'Sendbox', 'hello@sendbox.co', 'job', 90);
+    const outcome = await runCampaignOutreach(
+      { sql, actor: owner, ai: ai(), gmailConfigured: true },
+      ws,
+      campaign.id,
+    );
+    expect(outcome.items.map((i) => i.status)).toEqual(['queued']);
+  });
+
+  it('phase 5: manual approval (owner/admin, audited) makes every email wait; Approve sends it', async () => {
+    await setGmail('connected');
+    const campaign = await newCampaign('full');
+    await target(campaign.id, 'Carbon', 'careers@getcarbon.co', 'job', 90);
+    await target(campaign.id, 'Mono', 'hi@mono.co', 'business', 80);
+    const plainMember = actor(await insertAuthUser(sql, { email: `m${++seq}@out.test` }));
+    const inv = await createInvitation(sql, owner, ws, {
+      email: plainMember.email,
+      role: 'member',
+    });
+    await acceptInvitation(sql, plainMember, { token: inv.token });
+    await expect(
+      updateOutreachSettings(sql, plainMember, ws, { manualApproval: true }),
+    ).rejects.toBeTruthy();
+    expect((await getOutreachSettings(sql, plainMember, ws)).canEditManualApproval).toBe(false);
+
+    const on = await updateOutreachSettings(sql, admin, ws, { manualApproval: true });
+    expect(on.manualApproval).toBe(true);
+    expect(await auditCount('workspace.manual_approval_changed', ws)).toBe(1);
+    const view = await getCampaign(sql, owner, ws, campaign.id);
+    expect(view.manualApproval).toBe(true);
+    expect(view.automation.mode).toBe('full'); // the stored mode is kept
+    expect(campaignRequiresApproval(view, { type: 'send_email', destination: 'a@b.co' })).toBe(
+      true,
+    );
+
+    const outcome = await runCampaignOutreach(
+      { sql, actor: owner, ai: ai(), gmailConfigured: true },
+      ws,
+      campaign.id,
+    );
+    expect(outcome.items.map((i) => i.status)).toEqual(['awaiting_approval', 'awaiting_approval']);
+    expect(outreachReport(outcome)).toContain('approve or edit each one below');
+    const pending = await sql<{ id: string; decision_reason: string }[]>`
+      select id, decision_reason from public.approvals
+      where campaign_id = ${campaign.id} and status = 'pending' order by created_at`;
+    expect(pending.map((p) => p.decision_reason)).toEqual([
+      'workspace_manual_approval',
+      'workspace_manual_approval',
+    ]);
+    // Approve (the M9 path) → queued for the M10 sender.
+    const decided = await decideApproval(sql, owner, ws, pending[0]!.id, { decision: 'approve' });
+    expect(decided.status).toBe('approved');
+
+    // Off again: Autopilot resumes for the stored mode.
+    const off = await updateOutreachSettings(sql, owner, ws, { manualApproval: false });
+    expect(off.manualApproval).toBe(false);
+    expect(await auditCount('workspace.manual_approval_changed', ws)).toBe(2);
   });
 
   it('daily scheduler: queues one search per active chat campaign, not again within 20 hours', async () => {

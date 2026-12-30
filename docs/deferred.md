@@ -310,3 +310,10 @@ Kept current at every milestone (spec §19 rules 11 and 19).
   the opt-out is honoured by the no-repeat guardrail, never by reading replies.
 - **Phase 4:** the daily scheduler runs on the worker's clock (hourly tick, 20-hour gap); no per-member
   time of day.
+- **Phase 5 (Autopilot default):** no browser test of the Approve / Edit / Not now cards or the
+  settings switch click; covered by render tests and the integration tests of the same routes. The
+  owner's check: turn on manual approval, say "find me …", approve one card and check Sent mail.
+- **Phase 5:** existing campaigns created before phase 5 keep their stored mode (often Ask first);
+  they are not switched to Autopilot automatically.
+- **Phase 5:** the assistant's own action Autopilot with manual approval on is enforced in SQL
+  (`propose_agent_action`) but has no dedicated integration test.
